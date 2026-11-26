@@ -1,0 +1,13 @@
+{
+  "package_id": "com.attune.speaker",
+  "edition": "202601",
+  "name": "Attune",
+  "version": "0.1.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    { "name": "g2-microphone", "desc": "Transcribe the talk while it is being recorded" },
+    { "name": "network", "desc": "Connect to the Attune server", "whitelist": ["https://attune.example.workers.dev"] }
+  ],
+  "supported_languages": ["en"]
+}

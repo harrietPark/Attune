@@ -1,0 +1,23 @@
+{
+  "name": "@attune/glasses",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host --port 5173 --strictPort",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "sim": "evenhub-simulator http://localhost:5173 --automation-port 9898",
+    "qr": "node ../../scripts/qr.mjs 5173",
+    "pack": "npm run build && evenhub pack app.json dist -o attune.ehpk"
+  },
+  "dependencies": {
+    "@attune/protocol": "0.1.0",
+    "@evenrealities/even_hub_sdk": "^0.0.16"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.2.0",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
+    "vite": "^5.4.0"
+  }
+}

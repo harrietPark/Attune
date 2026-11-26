@@ -1,0 +1,17 @@
+# Attune server secrets for local development. `wrangler dev` reads apps/server/.dev.vars.
+# Copy this file to .dev.vars and fill in the values. .dev.vars is git-ignored: never commit it
+# and never paste these values into chat. Step-by-step: docs/KEYS.md
+
+# 1) OpenAI API key (transcription + AI) → https://platform.openai.com/api-keys
+#    Needed from Phase 0, step 4. Looks like: sk-proj-...
+OPENAI_API_KEY=
+
+# 2) Telegram bot token for the DEV bot → https://t.me/BotFather  (/newbot)
+#    Needed from Phase 1, step 5. Looks like: 123456789:AA...
+TELEGRAM_BOT_TOKEN=
+
+# 3) Random secret Telegram sends with each webhook call. Make one with: openssl rand -hex 24
+TELEGRAM_WEBHOOK_SECRET=
+
+# 4) Random secret for glasses pairing codes. Make one with: openssl rand -hex 24
+PAIRING_SECRET=

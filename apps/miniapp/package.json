@@ -1,0 +1,17 @@
+{
+  "name": "@attune/miniapp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host --port 5174 --strictPort",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@attune/protocol": "0.1.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}
