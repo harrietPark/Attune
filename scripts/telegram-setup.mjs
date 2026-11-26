@@ -1,4 +1,6 @@
-// Points the bot at a deployed Worker: webhook (with the secret header), menu button, commands.
+// Points the bot at a deployed Worker: webhook (with the secret header), commands, menu button.
+// Two settings only BotFather can change (see docs/KEYS.md): inline mode (/setinline) and the
+// Main Mini App (Bot Settings → Configure Mini App), which t.me/<bot>?startapp=<talk> links open.
 //   npm run telegram:dev -- https://attune-dev.<account>.workers.dev
 // Reads TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET from apps/server/.dev.vars and never prints them.
 import { readFileSync } from 'node:fs'
@@ -21,9 +23,17 @@ async function tg(method, body) {
 }
 
 const me = await tg('getMe')
-await tg('setWebhook', { url: `${base}/telegram/webhook`, secret_token: secret, allowed_updates: ['message'], drop_pending_updates: true })
-await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Join', web_app: { url: `${base}/app/?talk=demo` } } })
-await tg('setMyCommands', { commands: [{ command: 'start', description: 'Join the talk' }] })
+await tg('setWebhook', { url: `${base}/telegram/webhook`, secret_token: secret, allowed_updates: ['message', 'inline_query'], drop_pending_updates: true })
+await tg('setChatMenuButton', { menu_button: { type: 'commands' } })
+await tg('setMyCommands', {
+  commands: [
+    { command: 'new', description: 'Create a talk: QR for your slides and a link to share' },
+    { command: 'talks', description: 'Your next talk and earlier ones' },
+    { command: 'help', description: 'How Attune works' },
+  ],
+})
+await tg('setMyShortDescription', { short_description: 'Tell the speaker “I didn’t get that”, anonymously. Speakers see it on Even G2 glasses.' })
 const info = await tg('getWebhookInfo')
 if (info.result?.last_error_message) console.log(`last webhook error: ${info.result.last_error_message}`)
-console.log(`\nOpen https://t.me/${me.result?.username} and send /start, or tap the Join menu button.`)
+console.log(`\nOpen https://t.me/${me.result?.username} and send /new.`)
+console.log(`Inline mode (for "Share to a group"): ${me.result?.supports_inline_queries ? 'on' : 'OFF, turn it on in @BotFather with /setinline'}`)

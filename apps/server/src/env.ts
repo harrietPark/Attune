@@ -1,8 +1,11 @@
+import type { Directory } from './directory'
 import type { TalkRoom } from './talk-room'
 
 /** Bindings and secrets available to the Worker and the Durable Object. */
 export interface Env {
   TALK: DurableObjectNamespace<TalkRoom>
+  /** Talks per speaker, glasses pairing, device tokens. One instance named "main". */
+  DIRECTORY: DurableObjectNamespace<Directory>
   /** Static files of the Mini App (deployed environments only). */
   ASSETS?: Fetcher
   /** Secret. Local: apps/server/.dev.vars · Cloudflare: `wrangler secret put OPENAI_API_KEY`. */
@@ -18,6 +21,8 @@ export interface Env {
   STT_DELAY: string
   STT_LANGUAGE: string
   AI_MODEL: string
+  /** The bot's @username, for join links (t.me/<bot>?startapp=<talk>) and the pairing screen. */
+  BOT_USERNAME: string
   /** "1" only in local wrangler dev. */
   DEV_RESET?: string
   /** "1" lets a browser outside Telegram join as a guest (local and dev, never prod). */

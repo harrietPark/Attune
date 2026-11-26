@@ -102,7 +102,7 @@ Only OpenAI is paid (per minute of audio and per token); expect a few dollars ac
 ## 5. Identity, privacy and safety
 
 - **Attendees:** every Mini App connection sends Telegram `initData`; the Worker verifies the HMAC (secret = HMAC-SHA256 of the bot token with key `"WebAppData"`) and rejects `auth_date` older than 24 h. The Telegram user ID is mapped to a random per-talk key; names and keys never leave the server.
-- **Speaker:** owns talks by Telegram user ID. Glasses pair once: deep link `t.me/<bot>?start=pair_<nonce>`, or a 6-digit code shown on the lens (Google sign-in does not work in the Even WebView, so pairing replaces login). Codes are single use, 10-minute expiry.
+- **Speaker:** owns talks by Telegram user ID (a `Directory` Durable Object keeps talks, pairing codes and hashed device tokens). Glasses pair once: the lens shows a 6-digit code (or the phone opens `t.me/<bot>?start=pair_<id>`), the speaker sends it to the bot, the glasses receive a device token and from then on open the speaker's newest talk. Codes are single use and expire after 10 minutes; 6 wrong codes per 10 minutes per Telegram account. Talks made with `/new` accept only the owner's paired glasses as speaker.
 - **Recording:** mic opens only on *Start the talk*; audio is streamed to transcription and never stored; captions live in memory and are deleted after notes are generated.
 - **Anonymity on the lens:** counts are sent in batches every 5 s + 0–3 s jitter; a confusion signal needs ≥ 3 people.
 - **Abuse:** questions pass a word list and an AI check before anyone sees them; 3 questions per person; one *Didn't get that* per person per span.

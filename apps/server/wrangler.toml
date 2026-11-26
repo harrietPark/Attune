@@ -12,6 +12,7 @@ STT_MODEL = "gpt-live-transcribe"
 STT_DELAY = "low"
 STT_LANGUAGE = "en"
 AI_MODEL = "gpt-5.4-mini"
+BOT_USERNAME = "attune_dev_even_g2_bot"
 # Local only: lets scripts/fake-speaker.mjs restart an ended talk.
 DEV_RESET = "1"
 # Local and dev: a browser outside Telegram may join as a guest. Never in prod.
@@ -21,21 +22,33 @@ ALLOW_GUESTS = "1"
 name = "TALK"
 class_name = "TalkRoom"
 
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TalkRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]
 
 # ---- deployed environments (Durable Object bindings, vars and assets are not inherited) ----
 # The Mini App is built into ../miniapp/dist/app and served at /app/ from the same origin.
 
 [env.dev]
 name = "attune-dev"
-vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", ALLOW_GUESTS = "1", DEV_RESET = "0" }
-durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }]
+vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", BOT_USERNAME = "attune_dev_even_g2_bot", ALLOW_GUESTS = "1", DEV_RESET = "0" }
+durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }, { name = "DIRECTORY", class_name = "Directory" }]
 assets = { directory = "../miniapp/dist", binding = "ASSETS" }
+# Workers Logs (free plan: 200,000 events a day): see past logs in the dashboard, not only live tails.
+observability = { enabled = true }
 
 [env.prod]
 name = "attune"
-vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", DEV_RESET = "0", ALLOW_GUESTS = "0" }
-durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }]
+# Set BOT_USERNAME to the prod bot before the first prod deploy.
+vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", BOT_USERNAME = "attune_bot", DEV_RESET = "0", ALLOW_GUESTS = "0" }
+durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }, { name = "DIRECTORY", class_name = "Directory" }]
 assets = { directory = "../miniapp/dist", binding = "ASSETS" }
+observability = { enabled = true }

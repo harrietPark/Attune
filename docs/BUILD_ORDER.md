@@ -31,7 +31,7 @@ Deadline **Nov 29, 19:59 UTC**. Target: submitted by **Nov 29, 12:00 UTC** to le
 - [x] **6. First deploy** · server
   `wrangler deploy --env dev` to `attune-dev.<account>.workers.dev`, secrets with `wrangler secret put`, Mini App served at `/app`, bot webhook set (with `secret_token`), bot's Main Mini App set in @BotFather, glasses `app.json` whitelist.
   *Done when:* the Mini App opens inside Telegram on a real phone and shows live captions.
-  *Status:* deployed to <https://attune-dev.harrietsjpark.workers.dev> (Mini App at `/app/`), 4 secrets set, bot webhook + **Join** menu button + `/start` set, glasses `app.json` whitelists the dev and prod hosts. Still to do: Main Mini App in @BotFather (for `t.me/<bot>?startapp=` links), open it on a real phone.
+  *Status:* deployed to <https://attune-dev.harrietsjpark.workers.dev> (Mini App at `/app/`), 4 secrets set, bot webhook + **Join** menu button + `/start` set, glasses `app.json` whitelists the dev and prod hosts. Tested on a real phone in Telegram (Nov 26): captions, *Didn't get that*, the lens card (`4 of 6`) and *Is that clearer now?* all worked against the deployed Worker, with the simulator as the speaker. The phone left the room whenever Telegram went to the background; the Mini App now rejoins as soon as it is visible again. Still to do: Main Mini App in @BotFather (for `t.me/<bot>?startapp=` links).
 - [x] **7. "Didn't get that"** · miniapp + server
   Button + Undo, tap links to the sentences of the last 20 s, caption-line tap, batched counts.
   *Done when:* a tap highlights the right caption line and the server logs the span.
@@ -47,7 +47,7 @@ Deadline **Nov 29, 19:59 UTC**. Target: submitted by **Nov 29, 12:00 UTC** to le
 - [x] **10. Clarity check** · all
   Tap on the card → check to the markers only (haptic sheet in the Mini App) → live counts → result line → tray clears.
   *Done when:* the whole loop runs on G2 with two phones.
-  *Status:* the whole loop runs in the simulator with the browser Mini App and fake attendees. On G2 and real phones: after step 6 and developer access.
+  *Status:* the whole loop runs with the simulator, a real phone in Telegram and fake attendees on the deployed Worker. On G2: after developer access.
 - [x] **11. Fake audience** · scripts
   Script that joins N simulated attendees and taps, asks and votes on cue.
   *Done when:* `npm run fake -- --people 23` drives the loop with no real phones.
@@ -55,21 +55,36 @@ Deadline **Nov 29, 19:59 UTC**. Target: submitted by **Nov 29, 12:00 UTC** to le
 
 ## Phase 2 · Telegram integration (Nov 27 night – Nov 28 morning)
 
-- [ ] **12. Bot: create and share a talk** · server
-  grammY in webhook mode on the Worker: `/new` → title → QR PNG for slides, *Copy link*, *Share to a group* (inline mode, bot never joins the group).
+- [x] **12. Bot: create and share a talk** · server
+  Bot API over the webhook on the Worker (no library needed at this size): `/new` → title → QR PNG for slides, *Copy link*, *Share to a group* (inline mode, bot never joins the group).
   *Done when:* a group gets a *Join* message and the QR opens the Mini App on that talk.
-- [ ] **13. Glasses pairing** · glasses + server
+  *Status:* done. Real phone: `/new` → QR card → *Open as attendee* opened the Mini App on that talk. Inline mode and the Main Mini App are set in @BotFather.
+- [x] **13. Glasses pairing** · glasses + server
   *Connect Telegram* deep link, 6-digit fallback code, ready screen shows the speaker's next talk.
   *Done when:* after pairing, the talk made with `/new` shows on the lens.
+  *Status:* done. Real Telegram: the code on the simulator's lens, sent to the bot, opened the speaker's talk. Talks made with `/new` only accept the owner's paired glasses as speaker; `demo` stays open for development. The pairing survives restarts (Even app storage, plus a WebView copy because the simulator ignores `setLocalStorage`). *Tap: use another Telegram* on the "no talk yet" screen unpairs.
+  *Test:* `npm run e2e -- --url https://attune-dev.harrietsjpark.workers.dev` passes 25/25 (pairing, speaker refusal, initData, taps incl. one sent late from an offline phone, signal, check, end of talk).
 
 ## Phase 3 · Questions and Voice-to-Poll (Nov 28)
 
-- [ ] **14. Anonymous questions** · all
+- [x] **14. Anonymous questions** · all
   Ask (140 chars, 3 per person), word list + OpenAI filter, upvote, status Sent → Seen → Answering now → Answered; tray item, question card, answering, done.
   *Done when:* a question from a phone opens on the lens and the asker sees *Answering now*.
-- [ ] **15. Voice-to-Poll** · all
+  *Status:* done. Questions tab (ask, ▲, statuses Sent → Seen → Answering now → Answered, banner on the Live tab), filter = word list + `gpt-5.4-mini` (holds insults and personal data; if the AI is down the word list alone decides). Lens: questions icon with the open count, question card (swipe = next), answering card.
+- [x] **15. Voice-to-Poll** · all
   Keyword prefilter → OpenAI `poll|open|rhetorical` → tray item (20 s) → poll card → start / say it again / ignore → live bars → close and publish / cancel; Mini App poll sheet and results.
   *Done when:* saying "Which do you prefer, A or B?" shows the tray item within 4 s and votes arrive.
+  *Status:* done. The suggestion reaches the lens 0.8 s after the sentence's caption (e2e), and the tray box jumps to it. The AI tells polls (incl. yes/no) from open and rhetorical questions. Poll sheet opens on phones by itself; counts stay hidden from attendees until the speaker closes the poll; the lens shows live counts and a result line.
+  *Test:* `npm run e2e` now has 36 checks (polls and questions included), all passing on the deployed dev server.
+
+### Fixed after the first real-phone tests (Nov 26)
+
+| Problem seen | Cause | Fix | Checked by |
+|---|---|---|---|
+| A phone tap did not count; the room showed one person fewer | Telegram had put the Mini App in the background; on return the socket looked open but was dead | Ping/pong probe on return (Telegram `activated`, visibility, focus) and every 10 s; a tap the server does not confirm within 3 s is kept, the socket is replaced and the tap resent with its age; taps made offline are queued the same way | Browser as the phone with every send silently dropped for 2.5 s: the tap still reached the lens (`3 of 6`) and the phone got *Is that clearer now?* |
+| Glasses asked for a new code after every restart | The simulator never answers `getLocalStorage` / `setLocalStorage` | WebView `localStorage` copy of the device token | Simulator restarted twice, stayed paired |
+| "price and at scales" for "pricing that scales" | No context for the transcription model | Talk title sent as `prompt` + `keywords` (gpt-live-transcribe) | e2e check: first caption has the title, 2 runs out of 2 |
+| `mic off (failed)` in the glasses log | The simulator answers `audioControl(false)` with false | Retry once with the source; then verify no audio arrives for 3 s and log that | Simulator: "mic is silent" after pause |
 
 ## Phase 4 · Ending the talk and polish (Nov 28 evening)
 

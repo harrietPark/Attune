@@ -14,13 +14,19 @@ import {
   TextContainerUpgrade,
   waitForEvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
-import type { CheckState, ClientMessage, ServerMessage, SpeakerAction, TalkState, TrayItem } from '@attune/protocol'
-import { Connection, serverUrl } from './connection'
+import type { CheckState, ClientMessage, PollState, ServerMessage, SpeakerAction, TalkState, TrayItem } from '@attune/protocol'
+import { Connection, pairStart, pairStatus, serverUrl, speakerTalk } from './connection'
 import { toGesture, type Gesture } from './input'
 import { FrameBuffer } from './mic'
 import {
   H,
   STRIP,
+  answeringCard,
+  listeningCard,
+  pollDraftCard,
+  pollLiveCard,
+  pollResultText,
+  questionCard,
   TRAY,
   W,
   checkCard,
@@ -30,6 +36,8 @@ import {
   lostCard,
   menuItems,
   menuScreen,
+  noTalkScreen,
+  pairingScreen,
   readyScreen,
   resultText,
   stripText,
@@ -38,7 +46,13 @@ import {
 } from './screens'
 import { renderTray } from './tray-image'
 
-const TALK_ID = (import.meta.env.VITE_TALK_ID as string | undefined) || 'demo'
+/**
+ * A fixed talk skips Telegram pairing. Not set: "demo" in local dev, pairing in a packaged build.
+ * Set but empty (VITE_TALK_ID=): pairing, e.g. against the deployed server.
+ */
+const RAW_TALK = import.meta.env.VITE_TALK_ID as string | undefined
+const FIXED_TALK = RAW_TALK === undefined ? (import.meta.env.DEV ? 'demo' : null) : RAW_TALK.trim() || null
+const TOKEN_KEY = 'attune.device'
 const MIC_MODE = (import.meta.env.VITE_MIC as string | undefined) ?? 'glasses'
 /** `off` skips the microphone (UI tests in the simulator without a mic permission prompt). */
 const MIC_SOURCE = MIC_MODE === 'off' ? null : MIC_MODE === 'phone' ? AudioInputSource.Phone : AudioInputSource.Glasses
@@ -54,12 +68,29 @@ function log(msg: string): void {
 
 // ---- state ---------------------------------------------------------------------
 
-type Card = { kind: 'lost'; id: string } | { kind: 'check' } | null
+type Card =
+  | { kind: 'lost'; id: string }
+  | { kind: 'check' }
+  | { kind: 'question'; index: number }
+  | { kind: 'answering'; qid: string }
+  | { kind: 'poll'; id: string }
+  | { kind: 'poll_live' }
+  | { kind: 'listening' }
+  | null
+/** Before a talk is open: waiting for a pairing code to be sent, or for the speaker's first talk. */
+type Setup = { kind: 'pairing'; code: string; bot: string } | { kind: 'no_talk'; bot: string } | null
 
 let talk: TalkState | null = null
 let stt: SttState = 'off'
 let menuOpen = false
-let connectDetail = `Talk "${TALK_ID}"`
+let connectDetail = 'Starting…'
+let setup: Setup = null
+let conn: Connection | null = null
+let deviceToken: string | null = null
+/** Tap on the pairing screen: show a fresh code. */
+let newCodeRequested = false
+/** Tap on the "no talk yet" screen: forget this Telegram and pair another one. */
+let repairRequested = false
 let pageCreated = false
 let shownSignature = ''
 let micOn = false
@@ -67,25 +98,45 @@ let tray: TrayItem[] = []
 let sel = 0
 let card: Card = null
 let check: CheckState | null = null
+let pollLive: PollState | null = null
+let pollListening = false
 let result: string | null = null
 let resultTimer: ReturnType<typeof setTimeout> | undefined
 let trayOnPage = false
+/** The box jumps to a new poll suggestion (it expires soon) unless the speaker is moving it right now. */
+let lastSwipeAt = 0
 let trayShownKey = ''
 
 const bridge = await waitForEvenAppBridge()
-const conn = new Connection(serverUrl(TALK_ID), {
-  onOpen: () => {
-    log('connected')
-    conn.send({ type: 'hello', role: 'speaker' })
-  },
-  onClose: (wait) => {
-    connectDetail = `Reconnecting in ${Math.round(wait / 1000)} s…`
-    void setMic(false)
-    void render()
-  },
-  onMessage: (m) => onServer(m),
-})
-const frames = new FrameBuffer((f) => conn.sendBinary(f))
+const frames = new FrameBuffer((f) => conn?.sendBinary(f))
+
+function openTalk(talkId: string): void {
+  setup = null
+  connectDetail = 'Connecting to your talk…'
+  log(`talk ${talkId} · ${serverUrl(talkId)}`)
+  const c = new Connection(serverUrl(talkId), {
+    onOpen: () => {
+      log('connected')
+      c.send({ type: 'hello', role: 'speaker', ...(deviceToken ? { deviceToken } : {}) })
+    },
+    onClose: (wait) => {
+      connectDetail = `Reconnecting in ${Math.round(wait / 1000)} s…`
+      void setMic(false)
+      void render()
+    },
+    onRefused: (code) => {
+      log(`server refused these glasses (${code}); pairing again`)
+      conn = null
+      talk = null
+      void setMic(false)
+      void forgetToken().then(boot)
+    },
+    onMessage: (m) => onServer(m),
+  })
+  conn = c
+  c.start()
+  void render()
+}
 
 // ---- bridge calls: one at a time, each with a time cap (official guidance) ---------
 
@@ -111,20 +162,52 @@ function call<T>(label: string, fn: () => Promise<T>, ms = 2500): Promise<T | un
 // ---- rendering ---------------------------------------------------------------------
 
 function currentScreen(): Screen {
-  if (!talk || !conn.isOpen) return connectingScreen(connectDetail)
+  if (setup?.kind === 'pairing') return pairingScreen(setup.code, setup.bot)
+  if (setup?.kind === 'no_talk') return noTalkScreen(setup.bot)
+  if (!talk || !conn?.isOpen) return connectingScreen(connectDetail)
   if (menuOpen && (talk.status === 'live' || talk.status === 'paused')) return menuScreen(talk)
   if (talk.status === 'ready') return readyScreen(talk)
   if (talk.status === 'ended') return endedScreen(talk)
   if (talk.status === 'live' && card) {
-    if (card.kind === 'check' && check?.open) return checkCard(talk, check)
-    if (card.kind === 'lost') {
-      const id = card.id
-      const item = tray.find((t) => t.id === id)
-      if (item) return item.checking && check?.open ? checkCard(talk, check) : lostCard(talk, item)
-    }
-    card = null // the signal went away (stale or handled) while its card was open
+    const screen = cardScreen(talk, card)
+    if (screen) return screen
+    card = null // what the card showed went away (stale, handled, expired) while it was open
   }
   return liveScreen(talk, stt, tray, result)
+}
+
+function questionsItem() {
+  return tray.find((t) => t.kind === 'questions')
+}
+
+function cardScreen(talk: TalkState, c: NonNullable<Card>): Screen | null {
+  switch (c.kind) {
+    case 'check':
+      return check?.open ? checkCard(talk, check) : null
+    case 'lost': {
+      const item = tray.find((t) => t.id === c.id)
+      if (item?.kind !== 'lost') return null
+      return item.checking && check?.open ? checkCard(talk, check) : lostCard(talk, item)
+    }
+    case 'question': {
+      const list = questionsItem()?.list ?? []
+      if (!list.length) return null
+      const i = Math.min(c.index, list.length - 1)
+      return questionCard(talk, list[i], i, list.length)
+    }
+    case 'answering': {
+      const q = questionsItem()?.list.find((x) => x.id === c.qid)
+      return q ? answeringCard(talk, q) : null
+    }
+    case 'poll': {
+      const item = tray.find((t) => t.id === c.id)
+      return item?.kind === 'poll' ? pollDraftCard(talk, item) : null
+    }
+    case 'poll_live':
+      return pollLive?.open ? pollLiveCard(talk, pollLive) : null
+    case 'listening':
+      return pollListening ? listeningCard(talk) : null
+  }
 }
 
 /** Everything except the strip text, which is updated in place. */
@@ -190,7 +273,7 @@ async function render(): Promise<void> {
 }
 
 async function updateStrip(): Promise<void> {
-  if (!pageCreated || !talk || !conn.isOpen || talk.status === 'ready' || talk.status === 'ended') return
+  if (!pageCreated || !talk || !conn?.isOpen || talk.status === 'ready' || talk.status === 'ended') return
   await call('strip', () =>
     bridge.textContainerUpgrade(new TextContainerUpgrade({
       containerID: STRIP.id, containerName: STRIP.name, contentOffset: 0, contentLength: 0, content: stripText(talk!),
@@ -203,7 +286,7 @@ let trayChain: Promise<void> = Promise.resolve()
 function pushTray(force: boolean): Promise<void> {
   trayChain = trayChain.then(async () => {
     if (!trayOnPage) { trayShownKey = ''; return }
-    const key = JSON.stringify([tray.map((t) => [t.id, t.count, t.checking]), sel])
+    const key = JSON.stringify([tray.map((t) => [t.id, t.kind === 'poll' ? 0 : t.count, t.kind === 'lost' && t.checking]), sel])
     if (!force && key === trayShownKey) return
     trayShownKey = key
     const imageData = await renderTray(tray, sel)
@@ -230,11 +313,27 @@ function onServer(m: ServerMessage): void {
       log(`transcription: ${m.state}${m.detail ? ` (${m.detail})` : ''}`)
       break
     case 'tray': {
-      const selectedId = tray[sel]?.id
-      if (m.items.length > tray.length) log(`tray: ${m.items.map((t) => `${t.topic} ${t.count}`).join(' · ')}`)
+      // Said it again: the new suggestion replaces the "say it again" card.
+      const fresh = m.items.find((t) => t.kind === 'poll')
+      if (card?.kind === 'listening' && fresh) {
+        card = { kind: 'poll', id: fresh.id }
+        send({ type: 'open_item', id: fresh.id })
+      }
+      const known = new Set(tray.map((t) => t.id))
+      const newPoll = m.items.find((t) => t.kind === 'poll' && !known.has(t.id))
+      const selectedId = newPoll && Date.now() - lastSwipeAt > 5000 ? newPoll.id : tray[sel]?.id
+      if (m.items.length > tray.length) log(`tray: ${m.items.map((t) => (t.kind === 'lost' ? `${t.topic} ${t.count}` : t.kind === 'poll' ? `poll "${t.question}"` : `questions ${t.count}`)).join(' · ')}`)
       tray = m.items
       const i = tray.findIndex((t) => t.id === selectedId)
       sel = i >= 0 ? i : 0
+      break
+    }
+    case 'poll_live': {
+      const wasOpen = pollLive?.open
+      if (m.poll && !m.poll.open && wasOpen) showResult(pollResultText(m.poll))
+      pollLive = m.poll?.open ? m.poll : null
+      pollListening = m.listening
+      if (pollLive && (card?.kind === 'poll' || card?.kind === 'listening')) card = { kind: 'poll_live' }
       break
     }
     case 'check':
@@ -262,7 +361,7 @@ function showResult(text: string): void {
 function send(msg: ClientMessage): void {
   if (msg.type === 'action') log(`→ ${msg.action}`)
   else log(`→ ${msg.type}`)
-  conn.send(msg)
+  conn?.send(msg)
 }
 
 const act = (action: SpeakerAction) => send({ type: 'action', action })
@@ -274,20 +373,34 @@ async function setMic(on: boolean): Promise<void> {
   micOn = on
   if (!on) frames.flush()
   if (!MIC_SOURCE) return log(`mic ${on ? 'on' : 'off'} skipped (VITE_MIC=off)`)
-  const ok = await call(on ? 'mic on' : 'mic off', () => bridge.audioControl(on, on ? MIC_SOURCE : undefined))
-  log(`mic ${on ? 'on' : 'off'} (${ok ? 'ok' : 'failed'})`)
+  const label = on ? 'mic on' : 'mic off'
+  let ok = await call(label, () => bridge.audioControl(on, on ? MIC_SOURCE : undefined))
+  if (ok !== true && micOn === on) {
+    // Refused or no answer: ask once more, this time naming the source as well.
+    await sleep(800)
+    ok = await call(`${label} retry`, () => bridge.audioControl(on, MIC_SOURCE))
+  }
+  log(`${label}: ${ok === true ? 'ok' : ok === false ? 'refused by the host' : 'no answer from the host'}`)
+  if (!on) {
+    // Whatever the host answered, check that the audio really stopped (it is never sent while micOn is false).
+    strayAudio = 0
+    setTimeout(() => { if (!micOn) log(strayAudio ? `mic still delivering audio after off (${strayAudio} chunks in 3 s); not sent` : 'mic is silent') }, 3000)
+  }
 }
+
+let strayAudio = 0
 
 // ---- input --------------------------------------------------------------------------
 
 function onGesture(g: Gesture): void {
   if (g.kind === 'audio') {
     if (micOn) frames.push(g.pcm)
+    else strayAudio++
     return
   }
   if (g.kind === 'exit') {
     void setMic(false)
-    conn.stop()
+    conn?.stop()
     return
   }
   if (g.kind === 'foreground') {
@@ -296,7 +409,13 @@ function onGesture(g: Gesture): void {
     return
   }
   if (g.kind === 'background') return
-  if (!talk || !conn.isOpen) return
+  if (setup) {
+    if (g.kind === 'double') void call('exit', () => bridge.shutDownPageContainer(1))
+    else if (g.kind === 'tap' && setup.kind === 'pairing') newCodeRequested = true
+    else if (g.kind === 'tap' && setup.kind === 'no_talk') repairRequested = true
+    return
+  }
+  if (!talk || !conn?.isOpen) return
 
   if (menuOpen) {
     if (g.kind === 'double') menuOpen = false
@@ -330,11 +449,9 @@ function onGesture(g: Gesture): void {
 }
 
 function onLiveGesture(g: Gesture): void {
-  // A card is open: tap acts on it, double tap goes back to the empty lens.
+  // A card is open: tap acts on it, swipe moves within it, double tap goes back (or cancels).
   if (card) {
-    if (g.kind === 'double') card = null
-    else if (g.kind === 'tap' && card.kind === 'lost') send({ type: 'send_check', spanId: card.id })
-    else if (g.kind === 'tap' && card.kind === 'check') { send({ type: 'close_check' }); card = null }
+    onCardGesture(card, g)
     void render()
     return
   }
@@ -342,16 +459,75 @@ function onLiveGesture(g: Gesture): void {
     menuOpen = true
     void render()
   } else if (g.kind === 'swipe' && tray.length > 1) {
+    lastSwipeAt = Date.now()
     sel = (sel + (g.dir === 'down' ? 1 : -1) + tray.length) % tray.length
     void pushTray(false)
   } else if (g.kind === 'tap' && tray.length > 0) {
-    const item = tray[Math.min(sel, tray.length - 1)]
+    openItem(tray[Math.min(sel, tray.length - 1)])
+    void render()
+  }
+}
+
+function openItem(item: TrayItem): void {
+  if (item.kind === 'lost') {
     if (item.checking && check?.open) card = { kind: 'check' }
     else {
       card = { kind: 'lost', id: item.id }
       send({ type: 'open_item', id: item.id })
     }
-    void render()
+  } else if (item.kind === 'poll') {
+    card = { kind: 'poll', id: item.id }
+    send({ type: 'open_item', id: item.id })
+  } else {
+    const answering = item.list.find((q) => q.status === 'answering')
+    if (answering) card = { kind: 'answering', qid: answering.id }
+    else {
+      card = { kind: 'question', index: 0 }
+      if (item.list[0]) send({ type: 'question_seen', qid: item.list[0].id })
+    }
+  }
+}
+
+function onCardGesture(c: NonNullable<Card>, g: Gesture): void {
+  switch (c.kind) {
+    case 'lost':
+      if (g.kind === 'tap') send({ type: 'send_check', spanId: c.id })
+      else if (g.kind === 'double') card = null
+      return
+    case 'check':
+      if (g.kind === 'tap') { send({ type: 'close_check' }); card = null }
+      else if (g.kind === 'double') card = null
+      return
+    case 'question': {
+      const list = questionsItem()?.list ?? []
+      const q = list[Math.min(c.index, list.length - 1)]
+      if (g.kind === 'double' || !q) card = null
+      else if (g.kind === 'tap') {
+        send({ type: 'answering', qid: q.id })
+        card = { kind: 'answering', qid: q.id }
+      } else if (g.kind === 'swipe' && list.length > 1) {
+        const index = (c.index + (g.dir === 'down' ? 1 : -1) + list.length) % list.length
+        card = { kind: 'question', index }
+        send({ type: 'question_seen', qid: list[index].id })
+      }
+      return
+    }
+    case 'answering':
+      if (g.kind === 'tap') { send({ type: 'answered', qid: c.qid, done: true }); card = null }
+      else if (g.kind === 'double') { send({ type: 'answered', qid: c.qid, done: false }); card = null }
+      return
+    case 'poll':
+      if (g.kind === 'tap') send({ type: 'poll_start', id: c.id })
+      else if (g.kind === 'swipe') { send({ type: 'poll_redo', id: c.id }); card = { kind: 'listening' }; pollListening = true }
+      else if (g.kind === 'double') { send({ type: 'poll_ignore', id: c.id }); card = null }
+      return
+    case 'poll_live':
+      if (g.kind === 'tap') { send({ type: 'poll_close' }); card = null }
+      else if (g.kind === 'double') { send({ type: 'poll_cancel' }); card = null }
+      return
+    case 'listening':
+      if (g.kind === 'double') card = null
+      return
   }
 }
 
@@ -360,9 +536,108 @@ bridge.onEvenHubEvent((ev) => {
   if (g) onGesture(g)
 })
 
+// ---- pairing and the speaker's next talk -----------------------------------------------
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// The pairing token lives in the Even app's storage (bridge). The simulator does not answer those calls,
+// so the WebView's own localStorage is kept as a second copy.
+function webStorage(value?: string | null): string | null {
+  try {
+    if (value === null) localStorage.removeItem(TOKEN_KEY)
+    else if (value !== undefined) localStorage.setItem(TOKEN_KEY, value)
+    return localStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+async function loadToken(): Promise<string | null> {
+  const v = await call('read pairing', () => bridge.getLocalStorage(TOKEN_KEY), 3000)
+  return (v ? String(v) : null) || webStorage()
+}
+
+async function saveToken(token: string): Promise<void> {
+  deviceToken = token
+  webStorage(token)
+  await call('save pairing', () => bridge.setLocalStorage(TOKEN_KEY, token), 3000)
+}
+
+async function forgetToken(): Promise<void> {
+  deviceToken = null
+  webStorage(null)
+  await call('forget pairing', () => bridge.setLocalStorage(TOKEN_KEY, ''), 3000)
+}
+
+function showPhoneLink(link: string | null): void {
+  const el = document.getElementById('pair')
+  if (!el) return
+  el.hidden = !link
+  const a = el.querySelector('a')
+  if (a && link) a.href = link
+}
+
+/** Shows a 6-digit code until the speaker sends it to the bot (or taps the phone link). */
+async function pair(): Promise<string> {
+  for (;;) {
+    const start = await pairStart().catch(() => null)
+    if (!start?.body) {
+      connectDetail = 'Can’t reach the Attune server. Retrying…'
+      setup = null
+      void render()
+      await sleep(5000)
+      continue
+    }
+    const p = start.body
+    setup = { kind: 'pairing', code: p.code, bot: p.bot }
+    showPhoneLink(p.link)
+    log(`pairing code ${p.code} · send it to @${p.bot}`)
+    void render()
+    newCodeRequested = false
+    while (Date.now() < p.expiresAt && !newCodeRequested) {
+      await sleep(3000)
+      const st = await pairStatus(p.nonce).catch(() => null)
+      if (st?.body?.state === 'paired') {
+        showPhoneLink(null)
+        log('glasses connected to Telegram')
+        return st.body.deviceToken
+      }
+      if (st?.body?.state === 'expired') break
+    }
+  }
+}
+
+/** Pairs if needed, waits for the speaker's next talk, then opens it. */
+async function boot(): Promise<void> {
+  if (FIXED_TALK) return openTalk(FIXED_TALK)
+  deviceToken = deviceToken ?? (await loadToken())
+  for (;;) {
+    if (!deviceToken) await saveToken(await pair())
+    const r = await speakerTalk(deviceToken!).catch(() => null)
+    if (r?.status === 401) {
+      await forgetToken()
+      continue
+    }
+    if (r?.body?.talk) return openTalk(r.body.talk.id)
+    if (r?.body) {
+      if (setup?.kind !== 'no_talk') log('paired; waiting for a talk (/new in Telegram)')
+      setup = { kind: 'no_talk', bot: r.body.bot }
+    } else {
+      setup = null
+      connectDetail = 'Can’t reach the Attune server. Retrying…'
+    }
+    void render()
+    for (let i = 0; i < 8 && !repairRequested; i++) await sleep(1000)
+    if (repairRequested) {
+      repairRequested = false
+      log('forgetting this Telegram; pairing again')
+      await forgetToken()
+    }
+  }
+}
+
 // ---- start --------------------------------------------------------------------------
 
-log(`server ${serverUrl(TALK_ID)}`)
 await render()
-conn.start()
+void boot()
 setInterval(() => { if (talk?.status === 'live') void updateStrip() }, 1000)

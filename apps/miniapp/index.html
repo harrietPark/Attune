@@ -90,12 +90,52 @@
       .big.yes { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); }
       .toast { position: fixed; left: 12px; right: 12px; bottom: calc(96px + var(--pad-b)); z-index: 30; background: var(--ink); color: var(--card);
                border-radius: 12px; padding: 10px 12px; font-size: 14px; font-weight: 600; text-align: center; }
+      /* tabs, questions, poll */
+      .tabs { flex: none; display: grid; grid-template-columns: 1fr 1fr; background: var(--card); border-bottom: 1px solid var(--line); }
+      .tabs button { background: none; border: 0; min-height: 44px; font-size: 14px; font-weight: 600; color: var(--hint); border-bottom: 2px solid transparent; }
+      .tabs button[aria-selected="true"] { color: var(--link); border-bottom-color: var(--link); }
+      .cnt { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--btn); color: var(--btn-ink); font-size: 11px; margin-left: 6px; }
+      .q { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: start; background: var(--card); border-radius: 14px; padding: 10px; }
+      .q.answering { box-shadow: inset 0 0 0 1.5px var(--btn); }
+      .q.answered { opacity: .7; }
+      .vote { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 48px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 12px; font-weight: 700; line-height: 1.2; }
+      .vote[aria-pressed="true"] { border-color: var(--btn); color: var(--link); }
+      .vote:disabled { opacity: .55; cursor: default; }
+      .qtext { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; overflow-wrap: anywhere; }
+      .qstat { font-size: 12px; color: var(--hint); }
+      .badge { align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px 7px; border-radius: 6px; background: var(--bg); color: var(--link); }
+      .badge.now { background: var(--btn); color: var(--btn-ink); }
+      .badge.done { color: var(--ok); }
+      .banner { display: flex; flex-direction: column; gap: 4px; border-radius: 14px; padding: 12px; background: var(--card); border: 1.5px solid var(--btn); }
+      .rx { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 8px; }
+      .askbtn { min-height: 56px; border-radius: 14px; border: 0; background: var(--btn); color: var(--btn-ink); font-weight: 700; }
+      .composer { display: flex; gap: 8px; align-items: center; }
+      .composer input { flex: 1; min-width: 0; min-height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 14px; font: inherit; }
+      .composer button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--btn); color: var(--btn-ink); font-size: 18px; font-weight: 700; flex: none; }
+      .composer button:disabled { opacity: .45; cursor: default; }
+      .ccount { font-size: 11px; color: var(--hint); text-align: right; margin-top: 4px; font-variant-numeric: tabular-nums; }
+      .opt { display: flex; align-items: center; gap: 10px; min-height: 50px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 0 14px; text-align: left; font-size: 16px; }
+      .opt i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--hint); flex: none; }
+      .opt[aria-pressed="true"] { border-color: var(--btn); }
+      .opt[aria-pressed="true"] i { border-color: var(--btn); background: var(--btn); box-shadow: inset 0 0 0 3px var(--card); }
+      .bar { display: flex; flex-direction: column; gap: 4px; }
+      .bar .row { display: flex; justify-content: space-between; gap: 10px; }
+      .bar .track { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+      .bar .fill { height: 100%; border-radius: 4px; background: var(--btn); }
+      .bar.lo .fill { background: var(--hint); }
+      /* With a sheet open, toasts move to the top so they never cover its buttons or results. */
+      .sheet:not([hidden]) ~ .toast { top: calc(12px + env(safe-area-inset-top, 0px)); bottom: auto; }
+      .linkish { background: none; border: 0; color: var(--link); font-weight: 600; padding: 0; min-height: 36px; text-align: left; }
       @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
     </style>
   </head>
   <body>
     <div class="app">
       <header><b id="title">Attune</b><div class="sub" id="sub">Connecting…</div></header>
+      <nav class="tabs" id="tabs" role="tablist" hidden>
+        <button type="button" role="tab" id="tab-live" data-tab="live" aria-selected="true">Live</button>
+        <button type="button" role="tab" id="tab-questions" data-tab="questions" aria-selected="false">Questions</button>
+      </nav>
       <main id="main"></main>
       <div class="dock" id="dock" hidden></div>
     </div>

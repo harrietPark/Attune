@@ -76,15 +76,34 @@ Six fake attendees tap *Didn't get that* when the speaker says "peak seat"; a fe
 
 **Checks:** `npm test` (unit tests) · `npm run typecheck` · `npm run ws-check` (server WebSocket).
 
+**End-to-end test** (about 75 s, macOS): every role is a script: the speaker in Telegram (updates posted to the bot webhook), the paired glasses, the speech, six attendees with signed Telegram `initData`. 36 checks: `/new` and pairing, the Understanding Loop, Voice-to-Poll, anonymous questions, the end of the talk.
+
+```bash
+npm run e2e                                              # local server
+npm run e2e -- --url https://attune-dev.<account>.workers.dev
+```
+
 ## Deploy (Cloudflare, free plan)
 
 ```bash
 npm run deploy:dev                                       # builds the Mini App, deploys attune-dev
 npm run secrets:dev                                      # copies the secrets from apps/server/.dev.vars, prints none
-npm run telegram:dev -- https://attune-dev.<account>.workers.dev   # webhook, menu button, /start
+npm run telegram:dev -- https://attune-dev.<account>.workers.dev   # webhook, commands
 ```
 
-Then open the dev bot in Telegram and tap **Join** (or send `/start`). The Mini App opens at `https://attune-dev.<account>.workers.dev/app/?talk=demo` (ours: <https://attune-dev.harrietsjpark.workers.dev/app/>). First deploy on a new Cloudflare account: open **Workers & Pages** once in the [dashboard](https://dash.cloudflare.com) so it creates your `workers.dev` subdomain.
+Then in @BotFather turn on inline mode (`/setinline`) and set the Main Mini App to `https://attune-dev.<account>.workers.dev/app/` (see [KEYS.md](docs/KEYS.md#2-telegram-bot-token-dev-bot)). Open the dev bot and send `/new`. The Mini App opens at `https://attune-dev.<account>.workers.dev/app/?talk=demo` (ours: <https://attune-dev.harrietsjpark.workers.dev/app/>). First deploy on a new Cloudflare account: open **Workers & Pages** once in the [dashboard](https://dash.cloudflare.com) so it creates your `workers.dev` subdomain.
+
+## Speaker flow (Telegram + glasses)
+
+1. In the bot chat, send `/new` and the talk title. The bot replies with a QR for the slides, *Copy link* and *Share to a group* (posts a *Join* button via inline mode; the bot never joins the group).
+2. On the glasses, open Attune. The first time, the lens shows a 6-digit code: send it to the bot (or tap *Connect Telegram* on the phone). From then on the lens opens your newest talk.
+3. Tap to start. Recording starts only then.
+
+Local development skips pairing and uses the open `demo` talk. To try pairing against the deployed server:
+
+```bash
+VITE_TALK_ID= VITE_SERVER_URL=https://attune-dev.<account>.workers.dev npm run dev
+```
 
 ## Speaker controls on the glasses
 
@@ -95,6 +114,10 @@ Then open the dev bot in Telegram and tap **Join** (or send `/start`). The Mini 
 | Live, tray has items | Open the boxed item (swipe moves the box) | Menu |
 | Confusion card | Ask the people who got lost *Is that clearer now?* | Back |
 | Checking | Done: one result line, the item leaves the tray | Back, keep counting |
+| Poll suggestion (heard in your voice) | Start the poll (swipe: say it again) | Ignore |
+| Poll running | Close and show results | Cancel the poll |
+| Question (swipe: next question) | Answering now | Back |
+| Answering | Done | Back, not answered |
 | Paused | Resume | Menu |
 
 ## What existed before Nov 23, 2026

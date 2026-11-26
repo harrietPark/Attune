@@ -1,6 +1,16 @@
 // Pure screen builders: talk state in, container specs out. No SDK calls here, so they are testable.
 // Lens rules: 576 × 288, ≤ 8 text/list containers per page, brightness 1–4 for hierarchy.
-import { elapsedMs, formatClock, type CheckState, type LostItem, type TalkState, type TrayItem } from '@attune/protocol'
+import {
+  elapsedMs,
+  formatClock,
+  type CheckState,
+  type LostItem,
+  type PollItem,
+  type PollState,
+  type QuestionInfo,
+  type TalkState,
+  type TrayItem,
+} from '@attune/protocol'
 
 export const W = 576
 export const H = 288
@@ -78,6 +88,33 @@ export function connectingScreen(detail: string): Screen {
   }
 }
 
+/** First run: link these glasses to the speaker's Telegram so their talks show up here. */
+export function pairingScreen(code: string, bot: string): Screen {
+  return {
+    key: `pair:${code}`,
+    texts: [
+      { x: 24, y: 24, w: 528, h: 34, text: 'CONNECT TELEGRAM', color: MID },
+      { x: 24, y: 62, w: 528, h: 34, text: `Send this code to @${bot}`, color: BODY },
+      { x: 24, y: 106, w: 240, h: 56, text: `${code.slice(0, 3)} ${code.slice(3)}`, color: HI, pad: 10, border: { width: 2, color: 12, radius: 8 } },
+      { x: 24, y: 180, w: 528, h: 34, text: 'or tap Connect Telegram on your phone.', color: DIM },
+      { x: 24, y: 236, w: 528, h: 34, text: 'Code works for 10 minutes      2×  exit', color: DIM },
+    ],
+  }
+}
+
+/** Paired, but the speaker has no upcoming talk yet. */
+export function noTalkScreen(bot: string): Screen {
+  return {
+    key: 'no-talk',
+    texts: [
+      { x: 24, y: 24, w: 528, h: 34, text: 'NO TALK YET', color: MID },
+      { x: 24, y: 62, w: 528, h: 34, text: `In Telegram, send /new to @${bot}`, color: BODY },
+      { x: 24, y: 96, w: 528, h: 34, text: 'Your talk shows up here on its own.', color: DIM },
+      { x: 24, y: 236, w: 528, h: 34, text: 'Tap  use another Telegram      2×  exit', color: DIM },
+    ],
+  }
+}
+
 export function readyScreen(talk: TalkState): Screen {
   return {
     key: 'ready',
@@ -141,6 +178,86 @@ export function checkCard(talk: TalkState, check: CheckState): Screen {
       strip(talk),
     ],
   }
+}
+
+/** One audience question; swipe moves through them, most upvoted first. */
+export function questionCard(talk: TalkState, q: QuestionInfo, index: number, total: number): Screen {
+  return {
+    key: `question:${q.id}:${q.votes}:${index}:${total}`,
+    texts: [
+      cardBox(2, 7),
+      cardLine(34, `QUESTION ${index + 1} OF ${total}  ·  ▲ ${q.votes}`, MID),
+      cardLine(70, q.text, HI, 100),
+      cardLine(180, total > 1 ? 'Tap  answering now      Swipe  next      2×  back' : 'Tap  answering now      2×  back', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+/** The question is marked "Answering now" for everyone while the speaker answers it. */
+export function answeringCard(talk: TalkState, q: QuestionInfo): Screen {
+  return {
+    key: `answering:${q.id}:${q.votes}`,
+    texts: [
+      cardBox(3, 13),
+      cardLine(34, `●  ANSWERING NOW  ·  ▲ ${q.votes}`, HI),
+      cardLine(70, q.text, BODY, 100),
+      cardLine(180, 'Tap  done      2×  back, not answered', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+/** A poll heard in the speaker's voice: start it, say it again, or ignore it. */
+export function pollDraftCard(talk: TalkState, poll: PollItem): Screen {
+  return {
+    key: `poll:${poll.id}:${poll.question}:${poll.options.join('|')}`,
+    texts: [
+      cardBox(2, 7),
+      cardLine(34, 'POLL  ·  heard just now', MID),
+      cardLine(70, poll.question, HI, 64),
+      cardLine(136, poll.options.join('   ·   '), BODY),
+      cardLine(180, 'Tap  start      Swipe  say it again      2×  ignore', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+export function listeningCard(talk: TalkState): Screen {
+  return {
+    key: 'poll:listening',
+    texts: [
+      cardBox(2, 7),
+      cardLine(34, 'SAY IT AGAIN', MID),
+      cardLine(70, 'Ask the question once more. The poll updates from what you say.', BODY, 64),
+      cardLine(180, '2×  cancel', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+/** Live counts while the poll runs (attendees see results only when it closes). */
+export function pollLiveCard(talk: TalkState, poll: PollState): Screen {
+  return {
+    key: `poll-live:${poll.id}:${poll.votes.join(',')}`,
+    texts: [
+      cardBox(3, 13),
+      cardLine(34, `●  POLL  ·  ${poll.total} ${poll.total === 1 ? 'vote' : 'votes'}`, HI),
+      cardLine(70, poll.question, BODY),
+      cardLine(106, pollCounts(poll), HI, 64),
+      cardLine(180, 'Tap  close and show results      2×  cancel', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+export function pollCounts(poll: PollState): string {
+  return poll.options.map((o, i) => `${o}  ${poll.votes[i]}`).join('     ')
+}
+
+export function pollResultText(poll: PollState): string {
+  const pct = (n: number) => (poll.total ? Math.round((n / poll.total) * 100) : 0)
+  return `Poll  ·  ${poll.options.map((o, i) => `${o} ${pct(poll.votes[i])}%`).join('  ·  ')}`
 }
 
 /** The line shown for a few seconds after the speaker taps done. */

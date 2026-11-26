@@ -26,7 +26,8 @@
     "deploy:prod": "npm run build -w @attune/miniapp && npm run deploy:prod -w @attune/server",
     "secrets:dev": "node scripts/secrets.mjs dev",
     "secrets:prod": "node scripts/secrets.mjs prod",
-    "telegram:dev": "node scripts/telegram-setup.mjs"
+    "telegram:dev": "node scripts/telegram-setup.mjs",
+    "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

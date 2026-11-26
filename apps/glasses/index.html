@@ -8,12 +8,19 @@
       html, body { margin: 0; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
       #app { padding: 20px; line-height: 1.5; }
       #log { margin-top: 12px; font: 12px ui-monospace, monospace; color: #9a9; white-space: pre-wrap; }
+      #pair { margin: 14px 0; }
+      #pair a { display: inline-block; padding: 12px 18px; border-radius: 12px; background: #2481cc; color: #fff; text-decoration: none; font-weight: 600; }
     </style>
   </head>
   <body>
     <div id="app">
       <b>Attune for G2</b>
       <div>The talk controls are on your glasses. Keep this screen open while you present.</div>
+      <div id="pair" hidden>
+        <p>Connect these glasses to your Telegram so your talks show up on the lens.</p>
+        <a href="#" target="_blank" rel="noopener">Connect Telegram</a>
+        <p>Or send the 6-digit code on the lens to the bot.</p>
+      </div>
       <div id="log"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>

@@ -16,6 +16,7 @@ interface TgWebApp {
     impactOccurred(style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'): void
     notificationOccurred(type: 'error' | 'success' | 'warning'): void
   }
+  onEvent?(event: string, cb: () => void): void
   MainButton?: {
     setParams(p: { text?: string; is_visible?: boolean; is_active?: boolean }): void
     onClick(cb: () => void): void
@@ -42,6 +43,11 @@ export function initTelegram(): void {
 }
 
 export const initData = (): string => app?.initData ?? ''
+
+/** Telegram tells the Mini App when it comes back from minimized / background (Bot API 8.0+). */
+export function onActivated(cb: () => void): void {
+  if (app?.isVersionAtLeast('8.0')) app.onEvent?.('activated', cb)
+}
 
 export function startParam(): string | null {
   return app?.initDataUnsafe?.start_param ?? null

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { AUDIO_FRAME_BYTES, type CheckState, type LostItem, type TalkState } from '@attune/protocol'
 import { FrameBuffer } from './mic'
-import { TRAY, checkCard, endedScreen, liveScreen, lostCard, menuItems, menuScreen, quoteText, readyScreen, resultText, stripText } from './screens'
+import {
+  TRAY, answeringCard, checkCard, endedScreen, listeningCard, liveScreen, lostCard, menuItems, menuScreen, pollDraftCard,
+  pollLiveCard, pollResultText, questionCard, quoteText, readyScreen, resultText, stripText,
+} from './screens'
 
 const talk: TalkState = { id: 'demo', title: 'Demo talk', status: 'ready', startedAt: null, elapsedBeforeMs: 0, liveSince: null, people: 23 }
 const live = { ...talk, status: 'live' as const, liveSince: 1_000 }
@@ -63,5 +66,17 @@ describe('screens', () => {
     expect(q.startsWith('“…')).toBe(true)
     expect(q.endsWith('cycle.”')).toBe(true)
     expect(q.length).toBeLessThanOrEqual(88)
+  })
+
+  it('shows questions, polls and answering within the container budget', () => {
+    const q = { id: 'q1', text: 'How does pricing work for teams bigger than ten people?', votes: 8, status: 'open' as const }
+    const draft = { id: 'p1', kind: 'poll' as const, question: 'Which pricing do you prefer?', options: ['Per seat', 'Per team'] }
+    const poll = { id: 'p1', question: 'Which pricing do you prefer?', options: ['Per seat', 'Per team', 'Usage'], votes: [6, 3, 2], total: 11, open: true }
+    for (const sc of [questionCard(live, q, 0, 3), answeringCard(live, q), pollDraftCard(live, draft), listeningCard(live), pollLiveCard(live, poll)]) {
+      expect(sc.texts.length + 1).toBeLessThanOrEqual(8)
+    }
+    expect(questionCard(live, q, 0, 3).texts.map((t) => t.text)).toContain('QUESTION 1 OF 3  ·  ▲ 8')
+    expect(pollLiveCard(live, poll).texts.map((t) => t.text)).toContain('Per seat  6     Per team  3     Usage  2')
+    expect(pollResultText({ ...poll, open: false })).toBe('Poll  ·  Per seat 55%  ·  Per team 27%  ·  Usage 18%')
   })
 })

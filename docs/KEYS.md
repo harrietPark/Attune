@@ -41,6 +41,11 @@ Transcription uses `gpt-live-transcribe` ([docs](https://developers.openai.com/a
    ```
 5. Later (step 12) make a second bot for production the same way; its token goes into Cloudflare, not this file.
 
+Two settings only BotFather can change (needed after the first deploy, step 6):
+
+- **Inline mode** (for *Share to a group*): send `/setinline`, pick the bot, send a placeholder such as `Share a talk…`.
+- **Main Mini App** (so QR codes and links `t.me/<bot>?startapp=<talk>` open Attune directly): `/mybots` → the bot → **Bot Settings** → **Configure Mini App** → **Enable Mini App** → send `https://attune-dev.<account>.workers.dev/app/`.
+
 Leaked token? In BotFather: `/mybots` → your bot → **API Token** → **Revoke current token**.
 
 ## 3. Cloudflare account and login

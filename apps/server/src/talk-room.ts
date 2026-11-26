@@ -10,10 +10,14 @@ import {
   type ServerMessage,
   type SpeakerAction,
   type TalkState,
+  type TrayItem,
 } from '@attune/protocol'
-import { topicLabel, type AiConfig } from './ai/openai'
+import { classifyPoll, moderateQuestion, topicLabel, type AiConfig } from './ai/openai'
+import { PollDesk, type PollsState } from './engine/polls'
+import { QuestionBoard, checkQuestion, type QuestionsState } from './engine/questions'
 import { DEFAULT_CONFIG, UnderstandingEngine, type EngineState } from './engine/understanding'
 import type { Env } from './env'
+import { transcriptionHints } from './stt/hints'
 import { OpenAIRealtimeStt, type SttStatus } from './stt/openai-realtime'
 import { GUEST_ID, attendeeKey, verifyInitData } from './telegram/init-data'
 
@@ -22,6 +26,8 @@ interface Attachment {
   /** Anonymous per-talk key, set once an attendee's hello is verified. */
   key?: string
   guest?: boolean
+  /** Speaker whose glasses proved they belong to the talk's owner (or the talk has no owner). */
+  ok?: boolean
 }
 
 const LOG_AUDIO_EVERY = 20 // frames of 500 ms → one log line every 10 s of audio
@@ -39,6 +45,8 @@ const CAPTIONS_ON_JOIN = 20
 export class TalkRoom extends DurableObject<Env> {
   private talk!: TalkState
   private engine!: UnderstandingEngine
+  private questions!: QuestionBoard
+  private polls!: PollDesk
   private stt: OpenAIRealtimeStt | null = null
   private sttStatus: SttStatus = 'off'
   private audioFrames = 0
@@ -51,9 +59,13 @@ export class TalkRoom extends DurableObject<Env> {
   private readonly lastTap = new Map<string, number>()
   /** Signals waiting for their topic label: span id → give up at (epoch ms). */
   private readonly awaitingTopic = new Map<string, number>()
+  /** Telegram user id of the speaker who created the talk; null for open dev talks like "demo". */
+  private ownerId: string | null = null
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    // Keep-alive pings are answered by the runtime without waking the talk (free, and fast after a phone wakes up).
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(JSON.stringify({ type: 'ping' }), JSON.stringify({ type: 'pong' })))
     void ctx.blockConcurrencyWhile(async () => {
       this.talk = (await ctx.storage.get<TalkState>('talk')) ?? {
         id: '',
@@ -65,9 +77,22 @@ export class TalkRoom extends DurableObject<Env> {
         people: 0,
       }
       this.engine = new UnderstandingEngine(DEFAULT_CONFIG, await ctx.storage.get<EngineState>('engine'))
+      this.ownerId = (await ctx.storage.get<string>('owner')) ?? null
+      this.questions = new QuestionBoard(await ctx.storage.get<QuestionsState>('questions'))
+      this.polls = new PollDesk(await ctx.storage.get<PollsState>('polls'))
       // After a restart nothing is recording anymore.
       if (this.talk.status === 'live') this.stopClock('paused')
     })
+  }
+
+  /** Called once by the Worker when the bot creates the talk (RPC). */
+  async setup(id: string, title: string, ownerId: string): Promise<void> {
+    if (this.ownerId && this.ownerId !== ownerId) throw new Error('talk belongs to someone else')
+    this.talk.id = id
+    this.talk.title = title
+    this.ownerId = ownerId
+    await this.ctx.storage.put({ talk: this.talk, owner: ownerId })
+    this.broadcast({ type: 'talk', talk: this.talk })
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -88,14 +113,14 @@ export class TalkRoom extends DurableObject<Env> {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const att = ws.deserializeAttachment() as Attachment
     if (typeof message !== 'string') {
-      if (att.role === 'speaker') this.onAudio(new Uint8Array(message))
+      if (att.role === 'speaker' && att.ok) this.onAudio(new Uint8Array(message))
       return
     }
     const msg = parseClientMessage(message)
     if (!msg) return this.send(ws, { type: 'error', message: 'Bad message' })
     if (msg.type === 'ping') return this.send(ws, { type: 'pong' })
-    if (msg.type === 'hello') return att.role === 'speaker' ? this.helloSpeaker(ws) : this.helloAttendee(ws, msg)
-    if (att.role === 'speaker') return this.onSpeaker(msg)
+    if (msg.type === 'hello') return att.role === 'speaker' ? this.helloSpeaker(ws, msg) : this.helloAttendee(ws, msg)
+    if (att.role === 'speaker') return att.ok ? this.onSpeaker(msg) : this.send(ws, { type: 'error', message: 'Say hello first' })
     if (!att.key) return this.send(ws, { type: 'error', message: 'Say hello first' })
     return this.onAttendee(ws, att.key, msg)
   }
@@ -113,6 +138,10 @@ export class TalkRoom extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = Date.now()
     if (this.engine.tick(now)) this.engineDirty = true
+    if (this.polls.expire(now)) {
+      await this.savePolls()
+      this.pushPollLive()
+    }
     this.evaluate(now)
     this.pushTray()
     this.pushMine()
@@ -120,17 +149,28 @@ export class TalkRoom extends DurableObject<Env> {
       this.engineDirty = false
       await this.ctx.storage.put('engine', this.engine.toJSON())
     }
-    if (this.engine.hasOpenWork()) await this.scheduleTick()
+    if (this.engine.hasOpenWork() || this.polls.hasOpenWork()) await this.scheduleTick()
   }
 
   // ---- hello -------------------------------------------------------------------
 
-  private helloSpeaker(ws: WebSocket): void {
+  private async helloSpeaker(ws: WebSocket, msg: Extract<ClientMessage, { type: 'hello' }>): Promise<void> {
+    if (this.ownerId) {
+      const dir = this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main'))
+      const uid = msg.deviceToken ? await dir.speakerOf(msg.deviceToken) : null
+      if (uid !== this.ownerId) {
+        this.send(ws, { type: 'error', message: 'These glasses are not connected to the speaker of this talk.' })
+        ws.close(4003, 'not the speaker')
+        return
+      }
+    }
+    ws.serializeAttachment({ role: 'speaker', ok: true } satisfies Attachment)
     this.send(ws, { type: 'talk', talk: this.talk })
     this.send(ws, { type: 'stt', state: this.sttStatus })
-    this.send(ws, { type: 'tray', items: this.engine.tray(this.people()) })
+    this.send(ws, { type: 'tray', items: this.trayItems() })
     const check = this.engine.openCheck()
     this.send(ws, { type: 'check', check: check ? this.engine.checkState(check) : null })
+    this.send(ws, { type: 'poll_live', poll: this.polls.running ? this.polls.state() : null, listening: this.polls.listening(Date.now()) })
   }
 
   private async helloAttendee(ws: WebSocket, msg: Extract<ClientMessage, { type: 'hello' }>): Promise<void> {
@@ -147,6 +187,8 @@ export class TalkRoom extends DurableObject<Env> {
     this.send(ws, { type: 'me', marks: this.engine.myMarks(who.key) })
     const check = this.engine.openCheck()
     if (check?.asked.includes(who.key) && !check.answers[who.key]) this.send(ws, this.askClarity(check.spanId, check.id))
+    this.send(ws, { type: 'questions', items: this.questions.viewFor(who.key), left: this.questions.left(who.key) })
+    this.send(ws, { type: 'poll', poll: this.polls.viewFor(who.key) })
     this.log(`attendee joined (${who.guest ? 'guest' : 'telegram'} ${who.key.slice(0, 4)}…)`)
     await this.refreshPeople()
   }
@@ -172,8 +214,59 @@ export class TalkRoom extends DurableObject<Env> {
       case 'action':
         return this.onAction(msg.action)
       case 'open_item':
+        if (this.polls.trayItem()?.id === msg.id) {
+          this.polls.open(msg.id)
+          return this.savePolls()
+        }
         this.engine.openItem(msg.id, this.recordedMs())
         this.engineDirty = true
+        return
+      case 'question_seen':
+        if (this.questions.seen(msg.qid)) await this.questionsChanged(true)
+        return
+      case 'answering':
+        if (this.questions.answering(msg.qid)) {
+          this.log(`[question] answering ${msg.qid}`)
+          await this.questionsChanged(true)
+        }
+        return
+      case 'answered':
+        if (this.questions.answered(msg.qid, msg.done)) {
+          this.log(`[question] ${msg.done ? 'answered' : 'back, not answered'} ${msg.qid}`)
+          await this.questionsChanged(true)
+        }
+        return
+      case 'poll_start': {
+        const p = this.polls.start(msg.id, now)
+        if (!p) return this.broadcast({ type: 'error', message: 'That poll suggestion is gone' }, 'speaker')
+        this.log(`[poll] started: ${p.question} (${p.options.join(' / ')})`)
+        await this.pollsChanged()
+        return
+      }
+      case 'poll_redo':
+        if (this.polls.redo(msg.id, now)) {
+          this.log('[poll] say it again: listening for the question')
+          await this.pollsChanged()
+          await this.scheduleTick()
+        }
+        return
+      case 'poll_ignore':
+        if (this.polls.ignore(msg.id)) await this.pollsChanged()
+        return
+      case 'poll_close': {
+        const p = this.polls.close(now)
+        if (!p) return
+        const st = this.polls.state()!
+        this.log(`[poll] closed: ${st.options.map((o, i) => `${o} ${st.votes[i]}`).join(', ')} (${st.total} votes)`)
+        this.broadcast({ type: 'poll_live', poll: st, listening: false }, 'speaker')
+        await this.pollsChanged(false)
+        return
+      }
+      case 'poll_cancel':
+        if (this.polls.cancel()) {
+          this.log('[poll] cancelled')
+          await this.pollsChanged()
+        }
         return
       case 'send_check': {
         const check = this.engine.startCheck(msg.spanId, this.recordedMs(), now)
@@ -222,10 +315,17 @@ export class TalkRoom extends DurableObject<Env> {
     } else if (action === 'end_talk' && (status === 'live' || status === 'paused')) {
       this.stopClock('ended')
       this.stopStt()
+      if (this.ownerId) this.ctx.waitUntil(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).endTalk(this.talk.id))
     } else if (action === 'reset_talk' && this.env.DEV_RESET === '1') {
       this.stopStt()
       Object.assign(this.talk, { status: 'ready', startedAt: null, elapsedBeforeMs: 0, liveSince: null })
       this.engine.reset()
+      this.questions.reset()
+      this.polls.reset()
+      await this.ctx.storage.put({ questions: this.questions.toJSON(), polls: this.polls.toJSON() })
+      this.pushQuestions()
+      this.sendToAttendees({ type: 'poll', poll: null })
+      this.broadcast({ type: 'poll_live', poll: null, listening: false }, 'speaker')
       this.engineDirty = true
       this.mineJson.clear()
       this.pushTray(true)
@@ -249,11 +349,16 @@ export class TalkRoom extends DurableObject<Env> {
         if (this.talk.status !== 'live' && this.talk.status !== 'paused') {
           return this.send(ws, { type: 'error', message: this.talk.status === 'ready' ? 'The talk hasn’t started yet.' : 'The talk has ended.' })
         }
-        if (now - (this.lastTap.get(key) ?? 0) < MIN_TAP_GAP_MS) return
+        // Too fast: ignore, but still answer so the phone knows the server is there.
+        if (now - (this.lastTap.get(key) ?? 0) < MIN_TAP_GAP_MS) return this.send(ws, { type: 'me', marks: this.engine.myMarks(key) })
         this.lastTap.set(key, now)
-        const m = this.engine.mark(key, this.tapTime(), now, msg.sentenceId)
-        if (!m) return this.send(ws, { type: 'error', message: 'That caption is no longer available.' })
-        this.log(`[lost] ${key.slice(0, 4)}… at ${formatClock(m.t)}${msg.sentenceId ? ' on a caption line' : ''}${m.spanId ? ` → ${m.spanId}` : ' (waiting for captions)'}`)
+        const age = Math.min(60_000, Math.max(0, Number(msg.ageMs) || 0))
+        const m = this.engine.mark(key, Math.max(0, this.tapTime() - age), now - age, msg.sentenceId)
+        if (!m) {
+          this.send(ws, { type: 'me', marks: this.engine.myMarks(key) })
+          return this.send(ws, { type: 'error', message: 'That caption is no longer available.' })
+        }
+        this.log(`[lost] ${key.slice(0, 4)}… at ${formatClock(m.t)}${age ? ` (sent ${Math.round(age / 1000)} s late)` : ''}${msg.sentenceId ? ' on a caption line' : ''}${m.spanId ? ` → ${m.spanId}` : ' (waiting for captions)'}`)
         return this.afterTap(key, now)
       }
       case 'undo_lost':
@@ -268,14 +373,94 @@ export class TalkRoom extends DurableObject<Env> {
         this.pushCheck()
         return
       }
+      case 'ask':
+        return this.onAsk(ws, key, String(msg.text ?? ''))
+      case 'upvote':
+        if (this.questions.upvote(key, msg.qid)) await this.questionsChanged(false)
+        return
+      case 'vote':
+        if (this.polls.vote(key, msg.pollId, msg.option)) {
+          await this.savePolls()
+          this.sendToAttendees({ type: 'poll', poll: this.polls.viewFor(key) }, (k) => k === key)
+          this.pushPollLive()
+        }
+        return
       default:
         return
     }
   }
 
+  // ---- questions ------------------------------------------------------------------
+
+  private async onAsk(ws: WebSocket, key: string, raw: string): Promise<void> {
+    const local = checkQuestion(raw, this.questions.askedBy(key))
+    if (!local.ok) return this.send(ws, { type: 'ask_result', ok: false, message: local.message })
+    const verdict = await moderateQuestion(this.ai(), local.text, this.talk.title)
+    // If the AI check is unavailable the local rules already passed, so the question goes through.
+    if (verdict && !verdict.allowed) {
+      this.log(`[question] held by the filter`)
+      return this.send(ws, { type: 'ask_result', ok: false, message: `Held by the filter. ${verdict.reason || 'Try asking it another way.'}` })
+    }
+    const q = this.questions.add(key, local.text, Date.now())
+    this.log(`[question] ${q.id} from ${key.slice(0, 4)}…`)
+    this.send(ws, { type: 'ask_result', ok: true, message: 'Sent anonymously. You’ll see when the speaker has seen it.' })
+    await this.questionsChanged(false)
+  }
+
+  /** Saves, refreshes every attendee's list, and updates the lens (now for the speaker's own actions). */
+  private async questionsChanged(forLens: boolean): Promise<void> {
+    await this.ctx.storage.put('questions', this.questions.toJSON())
+    this.pushQuestions()
+    if (forLens) this.pushTray(true)
+    else await this.scheduleTick()
+  }
+
+  private pushQuestions(): void {
+    for (const { ws, key } of this.attendeeSockets()) {
+      this.send(ws, { type: 'questions', items: this.questions.viewFor(key), left: this.questions.left(key) })
+    }
+  }
+
+  // ---- polls ------------------------------------------------------------------------
+
+  /** A finalized sentence that sounds like a question to the room becomes a poll suggestion. */
+  private detectPoll(s: Sentence, now: number): void {
+    if (!this.polls.wantsCheck(s.text, now)) return
+    const before = this.engine.sentences.slice(-4, -1).map((x) => x.text)
+    this.ctx.waitUntil(
+      classifyPoll(this.ai(), s.text, before).then(async (guess) => {
+        if (guess?.kind !== 'poll') return
+        const sug = this.polls.suggest(guess.question, guess.options, Date.now())
+        if (!sug) return
+        this.log(`[poll] heard: ${sug.question} (${sug.options.join(' / ')})`)
+        await this.savePolls()
+        this.pushTray(true) // a suggestion is the speaker's own words: no need to batch it
+        this.pushPollLive()
+        await this.scheduleTick()
+      }),
+    )
+  }
+
+  private async savePolls(): Promise<void> {
+    await this.ctx.storage.put('polls', this.polls.toJSON())
+  }
+
+  /** Saves, tells every attendee (each sees only their own vote), updates the lens. */
+  private async pollsChanged(lensToo = true): Promise<void> {
+    await this.savePolls()
+    for (const { ws, key } of this.attendeeSockets()) this.send(ws, { type: 'poll', poll: this.polls.viewFor(key) })
+    if (lensToo) this.pushPollLive()
+    this.pushTray(true)
+  }
+
+  private pushPollLive(): void {
+    this.broadcast({ type: 'poll_live', poll: this.polls.running ? this.polls.state() : null, listening: this.polls.listening(Date.now()) }, 'speaker')
+  }
+
   private async afterTap(key: string, now: number): Promise<void> {
     this.engineDirty = true
     this.evaluate(now)
+    this.mineJson.delete(key) // always confirm a tap, even when it changed nothing
     this.pushMine(key)
     await this.scheduleTick()
   }
@@ -317,11 +502,22 @@ export class TalkRoom extends DurableObject<Env> {
   /** Sends the tray to the lens when it changed. `force` skips the batch for the speaker's own actions. */
   private pushTray(force = false): void {
     const now = Date.now()
-    const items = this.engine.tray(this.people()).filter((it) => !((this.awaitingTopic.get(it.id) ?? 0) > now))
+    const items = this.trayItems(now)
     const json = JSON.stringify(items)
     if (json === this.trayJson && !force) return
     this.trayJson = json
     this.broadcast({ type: 'tray', items }, 'speaker')
+  }
+
+  /** Poll suggestion first (it expires), then confusion signals, then questions. */
+  private trayItems(now = Date.now()): TrayItem[] {
+    const items: TrayItem[] = []
+    const poll = this.polls.trayItem()
+    if (poll) items.push(poll)
+    items.push(...this.engine.tray(this.people()).filter((it) => !((this.awaitingTopic.get(it.id) ?? 0) > now)))
+    const open = this.questions.unanswered()
+    if (open.length) items.push({ id: 'questions', kind: 'questions', count: open.length, list: open })
+    return items
   }
 
   private pushCheck(): void {
@@ -381,6 +577,7 @@ export class TalkRoom extends DurableObject<Env> {
         delay: this.env.STT_DELAY,
         language: this.env.STT_LANGUAGE,
         offsetMs: this.talk.elapsedBeforeMs,
+        ...transcriptionHints(this.talk.title),
         log: (m) => this.log(m),
       },
       {
@@ -400,6 +597,7 @@ export class TalkRoom extends DurableObject<Env> {
     this.log(`[caption ${formatClock(s.t0)}–${formatClock(s.t1)}] ${s.text}`)
     this.sendToAttendees({ type: 'caption', sentence: s })
     if (this.engine.addSentence(s, now)) this.evaluate(now)
+    this.detectPoll(s, now)
     this.engineDirty = true
     void this.scheduleTick()
   }
@@ -457,8 +655,9 @@ export class TalkRoom extends DurableObject<Env> {
   /** To the speaker (`role` = speaker) or to everyone. Attendee-only messages use sendToAttendees. */
   private broadcast(msg: ServerMessage, role?: Role): void {
     const data = JSON.stringify(msg)
-    const sockets = role === 'speaker' ? this.ctx.getWebSockets('speaker') : [
-      ...this.ctx.getWebSockets('speaker'),
+    const speakers = this.ctx.getWebSockets('speaker').filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.ok)
+    const sockets = role === 'speaker' ? speakers : [
+      ...speakers,
       ...this.attendeeSockets().map((a) => a.ws),
     ]
     for (const ws of sockets) {

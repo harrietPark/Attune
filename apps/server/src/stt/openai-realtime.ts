@@ -18,6 +18,9 @@ export interface SttOptions {
   language: string
   /** Recorded-time ms already elapsed when this session starts (talk resumes after pauses). */
   offsetMs: number
+  /** Hints for the model: what the recording is, and literal terms it may hear (e.g. the talk title). */
+  prompt?: string
+  keywords?: string[]
   log: (msg: string) => void
 }
 
@@ -75,7 +78,13 @@ export class OpenAIRealtimeStt {
         audio: {
           input: {
             format: { type: 'audio/pcm', rate: 24_000 },
-            transcription: { model: this.opts.model, delay: this.opts.delay, languages: [this.opts.language] },
+            transcription: {
+              model: this.opts.model,
+              delay: this.opts.delay,
+              languages: [this.opts.language],
+              ...(this.opts.prompt ? { prompt: this.opts.prompt } : {}),
+              ...(this.opts.keywords?.length ? { keywords: this.opts.keywords } : {}),
+            },
             turn_detection: null,
           },
         },

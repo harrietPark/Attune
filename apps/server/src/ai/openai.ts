@@ -55,3 +55,56 @@ export async function topicLabel(cfg: AiConfig, quote: string, before: string[] 
   const topic = out?.topic?.trim().replace(/^["“]|["”.]$/g, '')
   return topic ? (topic[0].toUpperCase() + topic.slice(1)).slice(0, 28) : null
 }
+
+export interface PollGuess {
+  kind: 'poll' | 'open' | 'rhetorical' | 'none'
+  question: string
+  options: string[]
+}
+
+/**
+ * Did the speaker just ask the room something they could vote on? Returns the question as a short
+ * poll title and 2–4 short options (yes/no questions become Yes / No), or null.
+ */
+export async function classifyPoll(cfg: AiConfig, sentence: string, before: string[] = []): Promise<PollGuess | null> {
+  return json<PollGuess>(
+    cfg,
+    'poll',
+    'A speaker is giving a live talk. Decide whether the LAST sentence asks the audience something they could answer ' +
+      'by voting on a few fixed options. kind: "poll" for a question with 2 to 4 answer choices (named options, or a ' +
+      'yes/no question: options "Yes" and "No"); "open" for a question that needs free-text answers; "rhetorical" when ' +
+      'the speaker answers it themselves or it is not really for the audience; "none" when it is not a question. ' +
+      'For a poll, question: the question as the speaker meant it, at most 80 characters; options: 2 to 4 short ' +
+      'choices in the speaker’s words, at most 24 characters each, no punctuation. Otherwise question "" and options [].',
+    `Earlier: ${before.join(' ').slice(-500)}\n\nLast sentence: ${sentence.slice(0, 400)}`,
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['poll', 'open', 'rhetorical', 'none'] },
+        question: { type: 'string' },
+        options: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['kind', 'question', 'options'],
+      additionalProperties: false,
+    },
+  )
+}
+
+/** Anonymous questions are shown to everyone: allow real questions and comments, hold abuse and spam. */
+export async function moderateQuestion(cfg: AiConfig, text: string, talkTitle: string): Promise<{ allowed: boolean; reason: string } | null> {
+  return json<{ allowed: boolean; reason: string }>(
+    cfg,
+    'question_filter',
+    'Attendees of a live talk send anonymous questions that everyone in the room can read. Allow genuine questions ' +
+      'and comments, including critical or off-topic ones. Hold insults, harassment, hate, sexual content, spam, ' +
+      'and personal data about someone (phone numbers, addresses). reason: one short sentence for the asker, only when held; ' +
+      'otherwise "".',
+    `Talk: ${talkTitle}\n\nQuestion: ${text.slice(0, 300)}`,
+    {
+      type: 'object',
+      properties: { allowed: { type: 'boolean' }, reason: { type: 'string' } },
+      required: ['allowed', 'reason'],
+      additionalProperties: false,
+    },
+  )
+}

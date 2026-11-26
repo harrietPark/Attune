@@ -31,6 +31,16 @@ export const LENS_JITTER_MS = 3_000
 /** How long the attendee button shows "Sent · Undo" before it is ready for the next moment. */
 export const SENT_STATE_MS = 30_000
 
+// ---- questions and polls -----------------------------------------------------
+
+export const QUESTION_MAX_CHARS = 140
+export const QUESTIONS_PER_PERSON = 3
+/** A poll the speaker's voice suggested leaves the tray after this long if nobody opens it. */
+export const POLL_SUGGESTION_MS = 20_000
+/** After "say it again", the next sentences are checked for the poll this long. */
+export const POLL_REDO_MS = 15_000
+export const POLL_MAX_OPTIONS = 4
+
 export function signalThreshold(people: number): number {
   return Math.max(MIN_SIGNAL, Math.ceil(SIGNAL_RATIO * people))
 }
@@ -79,7 +89,43 @@ export interface LostItem {
   checking: boolean
 }
 
-export type TrayItem = LostItem
+export type QuestionStatus = 'open' | 'seen' | 'answering' | 'answered'
+
+export interface QuestionInfo {
+  id: string
+  text: string
+  votes: number
+  status: QuestionStatus
+}
+
+/** Open questions (not answered), answering first, then most votes. One tray item for all of them. */
+export interface QuestionsItem {
+  id: 'questions'
+  kind: 'questions'
+  count: number
+  list: QuestionInfo[]
+}
+
+/** A poll heard in the speaker's voice, waiting for the speaker to start, redo or ignore it. */
+export interface PollItem {
+  id: string
+  kind: 'poll'
+  question: string
+  options: string[]
+}
+
+/** Tray order is priority: poll suggestion (it expires), confusion signals, questions. */
+export type TrayItem = LostItem | QuestionsItem | PollItem
+
+/** A running or just-closed poll. Speakers always see counts; attendees see them once it closes. */
+export interface PollState {
+  id: string
+  question: string
+  options: string[]
+  votes: number[]
+  total: number
+  open: boolean
+}
 
 export type ClarityAnswer = 'clearer' | 'still_lost'
 
@@ -96,6 +142,23 @@ export interface CheckState {
 }
 
 // ---- attendee: own marks ----------------------------------------------------
+
+/** A question as one attendee sees it. */
+export interface QuestionView extends QuestionInfo {
+  mine: boolean
+  voted: boolean
+}
+
+/** A poll as one attendee sees it: counts only after it closes. */
+export interface PollView {
+  id: string
+  question: string
+  options: string[]
+  open: boolean
+  myVote: number | null
+  votes: number[] | null
+  total: number | null
+}
 
 export interface MyMark {
   id: string
@@ -121,10 +184,24 @@ export type ClientMessage =
   | { type: 'open_item'; id: string }
   | { type: 'send_check'; spanId: string }
   | { type: 'close_check' }
+  /** The question card is showing this question (the asker sees "Seen by the speaker"). */
+  | { type: 'question_seen'; qid: string }
+  | { type: 'answering'; qid: string }
+  /** `done: false` = back without answering (status returns to seen). */
+  | { type: 'answered'; qid: string; done: boolean }
+  | { type: 'poll_start'; id: string }
+  | { type: 'poll_redo'; id: string }
+  | { type: 'poll_ignore'; id: string }
+  | { type: 'poll_close' }
+  | { type: 'poll_cancel' }
   // attendee
-  | { type: 'lost'; sentenceId?: string }
+  /** `ageMs`: how long ago the person tapped, when the tap waited on the phone for the connection. */
+  | { type: 'lost'; sentenceId?: string; ageMs?: number }
   | { type: 'undo_lost' }
   | { type: 'clarity'; checkId: string; answer: ClarityAnswer }
+  | { type: 'ask'; text: string }
+  | { type: 'upvote'; qid: string }
+  | { type: 'vote'; pollId: string; option: number }
 
 // ---- server → client -------------------------------------------------------
 
@@ -138,11 +215,16 @@ export type ServerMessage =
   | { type: 'stt'; state: 'off' | 'connecting' | 'on' | 'no_key' | 'error'; detail?: string }
   | { type: 'tray'; items: TrayItem[] }
   | { type: 'check'; check: CheckState | null }
+  /** Running poll for the lens (null: none). `listening` while waiting for "say it again". */
+  | { type: 'poll_live'; poll: PollState | null; listening: boolean }
   // attendee
   | { type: 'welcome'; anonymous: true; guest: boolean }
   | { type: 'me'; marks: MyMark[] }
   | { type: 'ask_clarity'; checkId: string; topic: string; quote: string }
   | { type: 'clarity_closed'; checkId: string }
+  | { type: 'questions'; items: QuestionView[]; left: number }
+  | { type: 'ask_result'; ok: boolean; message: string }
+  | { type: 'poll'; poll: PollView | null }
 
 // ---- helpers ---------------------------------------------------------------
 

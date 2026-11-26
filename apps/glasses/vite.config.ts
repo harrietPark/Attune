@@ -9,6 +9,8 @@ export default defineConfig({
     proxy: {
       '/ws': { target: 'http://localhost:8787', ws: true },
       '/health': 'http://localhost:8787',
+      '/pair': 'http://localhost:8787',
+      '/speaker': 'http://localhost:8787',
     },
   },
 })

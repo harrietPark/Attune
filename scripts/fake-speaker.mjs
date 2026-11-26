@@ -4,6 +4,7 @@
 //   npm run fake-speaker -- --file my-recording.wav        (16 kHz mono 16-bit WAV)
 //   npm run fake-speaker -- --demo                          (a one-minute pricing talk, for the Understanding Loop)
 // Options: --talk demo  --url ws://localhost:8787  --keep-live (do not pause at the end)
+//          --token <device token> (talks made with /new accept only their owner's paired device)
 import WebSocket from 'ws'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -81,7 +82,7 @@ speaker.on('message', (d) => {
 })
 await Promise.all([attendee, speaker].map((ws) => new Promise((r, j) => { ws.on('open', r); ws.on('error', j) })))
 attendee.send(JSON.stringify({ type: 'hello', role: 'attendee', guestId: 'fake-speaker-listener' }))
-speaker.send(JSON.stringify({ type: 'hello', role: 'speaker' }))
+speaker.send(JSON.stringify({ type: 'hello', role: 'speaker', ...(arg('token') ? { deviceToken: arg('token') } : {}) }))
 await sleep(500)
 if (talkState?.status === 'ended') { speaker.send(JSON.stringify({ type: 'action', action: 'reset_talk' })); await sleep(300) }
 const action = talkState?.status === 'paused' ? 'resume' : 'start_talk'
