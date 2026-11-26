@@ -1,6 +1,6 @@
 // Pure screen builders: talk state in, container specs out. No SDK calls here, so they are testable.
 // Lens rules: 576 × 288, ≤ 8 text/list containers per page, brightness 1–4 for hierarchy.
-import { elapsedMs, formatClock, type TalkState } from '@attune/protocol'
+import { elapsedMs, formatClock, type CheckState, type LostItem, type TalkState, type TrayItem } from '@attune/protocol'
 
 export const W = 576
 export const H = 288
@@ -33,12 +33,26 @@ export interface ListSpec {
   items: string[]
 }
 
+/** An image container; its pixels are sent separately (one image at a time, after the page is built). */
+export interface ImageSpec {
+  id: number
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface Screen {
   key: string
   texts: TextSpec[]
   /** When present the list captures input; otherwise a full-screen text container does. */
   list?: ListSpec
+  images?: ImageSpec[]
 }
+
+/** The tray: top right, openable items only, a selection box shows what a tap opens. */
+export const TRAY: ImageSpec = { id: 60, name: 'tray', x: 316, y: 4, w: 256, h: 44 }
 
 export type SttState = 'off' | 'connecting' | 'on' | 'no_key' | 'error'
 
@@ -77,13 +91,71 @@ export function readyScreen(talk: TalkState): Screen {
   }
 }
 
-/** Live and paused share one layout: empty center, read-only strip at the bottom. */
-export function liveScreen(talk: TalkState, stt: SttState): Screen {
+/**
+ * Live and paused share one layout: empty center, read-only strip at the bottom, and (while live)
+ * the tray at the top right. `result` is the one-line outcome of the last clarity check.
+ */
+export function liveScreen(talk: TalkState, stt: SttState, tray: TrayItem[] = [], result: string | null = null): Screen {
   const texts: TextSpec[] = [strip(talk)]
   const note = sttNote(stt)
-  if (talk.status === 'paused') texts.push({ x: 24, y: 214, w: 528, h: 34, text: 'Tap  resume      2×  menu', color: DIM })
-  else if (note) texts.push({ x: 24, y: 214, w: 528, h: 34, text: note, color: DIM })
-  return { key: `live:${talk.status}:${note}`, texts }
+  const showTray = talk.status === 'live' && tray.length > 0
+  if (showTray) texts.push({ x: 330, y: 50, w: 240, h: 34, text: tray.length > 1 ? 'Swipe  move      Tap  open' : 'Tap  open', color: DIM })
+  const line = talk.status === 'paused' ? 'Tap  resume      2×  menu' : result ?? note
+  if (line) texts.push({ x: 24, y: 214, w: 528, h: 34, text: line, color: result && talk.status !== 'paused' ? MID : DIM })
+  return {
+    key: `live:${talk.status}:${showTray ? tray.length > 1 ? 'tray+' : 'tray' : ''}:${line}`,
+    texts,
+    ...(showTray ? { images: [TRAY] } : {}),
+  }
+}
+
+const cardBox = (width: number, color: number): TextSpec => ({ x: 16, y: 20, w: 544, h: 210, text: ' ', border: { width, color, radius: 8 } })
+const cardLine = (y: number, text: string, color: number, h = 34): TextSpec => ({ x: 34, y, w: 508, h, text, color })
+
+/** Confusion card: how many, about what, at which sentence. Evidence only, no advice. */
+export function lostCard(talk: TalkState, item: LostItem): Screen {
+  return {
+    key: `lost:${item.id}:${item.count}:${item.people}:${item.topic}:${item.quote}`,
+    texts: [
+      cardBox(2, 7),
+      cardLine(34, `LOST  ·  ${item.count} of ${item.people}`, MID),
+      cardLine(70, item.topic, HI),
+      cardLine(104, quoteText(item.quote), BODY, 64),
+      cardLine(180, 'Tap  ask if clearer      2×  back', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+/** Live counts while the clarity check runs, only from the people who were lost. */
+export function checkCard(talk: TalkState, check: CheckState): Screen {
+  const waiting = Math.max(0, check.asked - check.clearer - check.stillLost)
+  return {
+    key: `check:${check.id}:${check.asked}:${check.clearer}:${check.stillLost}`,
+    texts: [
+      cardBox(3, 13),
+      cardLine(34, `●  CHECKING  ·  asked the ${check.asked} who were lost`, HI),
+      cardLine(70, `Clearer  ${check.clearer}`, HI),
+      cardLine(104, `Still lost  ${check.stillLost}   ·   no answer yet  ${waiting}`, BODY),
+      cardLine(180, 'Tap  done      2×  back, keep counting', DIM),
+      strip(talk),
+    ],
+  }
+}
+
+/** The line shown for a few seconds after the speaker taps done. */
+export function resultText(check: CheckState): string {
+  const base = `Clearer now  ·  ${check.clearer} of ${check.asked}`
+  return check.stillLost > 0 ? `${base}   ·   Still lost  ${check.stillLost}` : base
+}
+
+/** Quotes fit two lens lines; long sentences keep their end, where the hard part usually is. */
+export function quoteText(text: string, max = 84): string {
+  const t = text.trim()
+  if (t.length <= max) return `“${t}”`
+  const tail = t.slice(t.length - (max - 1))
+  const cut = tail.indexOf(' ')
+  return `“…${cut > 0 && cut < 16 ? tail.slice(cut + 1) : tail}”`
 }
 
 export function menuScreen(talk: TalkState): Screen {

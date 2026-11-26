@@ -1,6 +1,7 @@
 # Attune server: one Worker + one TalkRoom Durable Object per talk.
-# Local:  npm run dev:server        (reads secrets from apps/server/.dev.vars)
-# Deploy: npm run deploy:dev -w @attune/server   (secrets: npx wrangler secret put NAME --env dev)
+# Local:  npm run dev:server        (reads secrets from apps/server/.dev.vars; Mini App runs on Vite :5174)
+# Deploy: npm run deploy:dev        (builds the Mini App, deploys to attune-dev.<account>.workers.dev)
+# Secrets in Cloudflare: npm run secrets:dev   (copies them from .dev.vars without printing them)
 
 name = "attune-local"
 main = "src/index.ts"
@@ -10,8 +11,11 @@ compatibility_date = "2025-09-01"
 STT_MODEL = "gpt-live-transcribe"
 STT_DELAY = "low"
 STT_LANGUAGE = "en"
-# Local only: lets scripts/fake-speaker.mjs restart an ended talk. Not set in dev/prod.
+AI_MODEL = "gpt-5.4-mini"
+# Local only: lets scripts/fake-speaker.mjs restart an ended talk.
 DEV_RESET = "1"
+# Local and dev: a browser outside Telegram may join as a guest. Never in prod.
+ALLOW_GUESTS = "1"
 
 [[durable_objects.bindings]]
 name = "TALK"
@@ -21,14 +25,17 @@ class_name = "TalkRoom"
 tag = "v1"
 new_sqlite_classes = ["TalkRoom"]
 
-# ---- deployed environments (Durable Object bindings and vars are not inherited) ----
+# ---- deployed environments (Durable Object bindings, vars and assets are not inherited) ----
+# The Mini App is built into ../miniapp/dist/app and served at /app/ from the same origin.
 
 [env.dev]
 name = "attune-dev"
-vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en" }
+vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", ALLOW_GUESTS = "1", DEV_RESET = "0" }
 durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }]
+assets = { directory = "../miniapp/dist", binding = "ASSETS" }
 
 [env.prod]
 name = "attune"
-vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en" }
+vars = { STT_MODEL = "gpt-live-transcribe", STT_DELAY = "low", STT_LANGUAGE = "en", AI_MODEL = "gpt-5.4-mini", DEV_RESET = "0", ALLOW_GUESTS = "0" }
 durable_objects.bindings = [{ name = "TALK", class_name = "TalkRoom" }]
+assets = { directory = "../miniapp/dist", binding = "ASSETS" }

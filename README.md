@@ -14,10 +14,12 @@ Built for [Heads Up: Even Realities](https://dorahacks.io/hackathon/even-realiti
 |---|---|---|
 | Server: one Durable Object per talk (WebSockets, state, transcription) | `apps/server` | Cloudflare Workers |
 | Glasses app for the speaker | `apps/glasses` | Even Realities app WebView → G2 |
-| Mini App for attendees (Phase 0: a caption viewer) | `apps/miniapp` | Telegram |
+| Mini App for attendees: captions, *Didn't get that*, *Is that clearer now?* | `apps/miniapp` | Telegram (served by the Worker at `/app/`) |
 | Shared message types | `packages/protocol` | all of the above |
 
 Speech-to-text: G2 mic (16 kHz) → glasses app (500 ms frames) → Durable Object → resampled to 24 kHz → OpenAI Realtime transcription → captions.
+
+Understanding Loop: a *Didn't get that* tap links to the sentences of the last 20 s ([engine](apps/server/src/engine/understanding.ts)); when 3 people (or 15% of the room) mark the same moment, the lens tray shows `? 3`; the card shows `LOST · 3 of N`, a short topic (OpenAI) and the sentence; a tap asks only those people *Is that clearer now?* and the lens counts the answers live.
 
 ## Setup
 
@@ -40,7 +42,7 @@ npm run dev
 |---|---|
 | <http://localhost:8787/health> | Server status (`openaiKey: set / missing`) |
 | <http://localhost:5173> | Glasses app (open it in the simulator or on G2) |
-| <http://localhost:5174> | Caption viewer, joins the `demo` talk as an attendee |
+| <http://localhost:5174> | Mini App in a plain browser (joins the `demo` talk as a guest) |
 
 **Simulator** (no glasses needed), in a second terminal:
 
@@ -58,14 +60,41 @@ Click = tap, double-click = double tap, arrow keys = swipe. The simulator record
 npm run fake-speaker -- --say "Which pricing do you prefer, per seat or per team?"
 ```
 
+**Rehearse the Understanding Loop without people** (second terminal, keep it running):
+
+```bash
+npm run fake -- --people 23 --on "peak seat:6"
+```
+
+Then start the talk on the lens and play the demo talk:
+
+```bash
+npm run fake-speaker -- --demo --keep-live
+```
+
+Six fake attendees tap *Didn't get that* when the speaker says "peak seat"; a few seconds later the tray shows `? 6`. Tap to open the card, tap again to ask if it is clearer; the fake attendees answer. In the `fake` terminal: `l` = 3 more taps, `L` = 8, `u` = undo one, `q` = quit. Fake attendees join with Telegram `initData` signed by your bot token, exactly like real phones.
+
 **Checks:** `npm test` (unit tests) · `npm run typecheck` · `npm run ws-check` (server WebSocket).
+
+## Deploy (Cloudflare, free plan)
+
+```bash
+npm run deploy:dev                                       # builds the Mini App, deploys attune-dev
+npm run secrets:dev                                      # copies the secrets from apps/server/.dev.vars, prints none
+npm run telegram:dev -- https://attune-dev.<account>.workers.dev   # webhook, menu button, /start
+```
+
+Then open the dev bot in Telegram and tap **Join** (or send `/start`). The Mini App opens at `https://attune-dev.<account>.workers.dev/app/?talk=demo` (ours: <https://attune-dev.harrietsjpark.workers.dev/app/>). First deploy on a new Cloudflare account: open **Workers & Pages** once in the [dashboard](https://dash.cloudflare.com) so it creates your `workers.dev` subdomain.
 
 ## Speaker controls on the glasses
 
 | Screen | Tap | Double tap |
 |---|---|---|
 | Ready | Start the talk (recording starts here) | Exit |
-| Live | — | Menu: pause, end, back |
+| Live, empty tray | — | Menu: pause, end, back |
+| Live, tray has items | Open the boxed item (swipe moves the box) | Menu |
+| Confusion card | Ask the people who got lost *Is that clearer now?* | Back |
+| Checking | Done: one result line, the item leaves the tray | Back, keep counting |
 | Paused | Resume | Menu |
 
 ## What existed before Nov 23, 2026

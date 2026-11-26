@@ -19,7 +19,14 @@
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "fake-speaker": "node scripts/fake-speaker.mjs",
-    "ws-check": "node scripts/ws-check.mjs"
+    "ws-check": "node scripts/ws-check.mjs",
+    "fake": "node scripts/fake-audience.mjs",
+    "build:miniapp": "npm run build -w @attune/miniapp",
+    "deploy:dev": "npm run build -w @attune/miniapp && npm run deploy:dev -w @attune/server",
+    "deploy:prod": "npm run build -w @attune/miniapp && npm run deploy:prod -w @attune/server",
+    "secrets:dev": "node scripts/secrets.mjs dev",
+    "secrets:prod": "node scripts/secrets.mjs prod",
+    "telegram:dev": "node scripts/telegram-setup.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

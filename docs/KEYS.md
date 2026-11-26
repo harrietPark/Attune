@@ -11,7 +11,7 @@ Every secret goes into **one file**: `apps/server/.dev.vars` (already created, g
 | Cloudflare account + `wrangler login` | Step 6 (deploy) | Your terminal (no file) | **You** |
 | Even Hub developer access | Testing on G2 | Even Realities app (no file) | **You** |
 
-Deployed servers (step 6 on) read secrets from Cloudflare instead of this file; we will set them together with `npx wrangler secret put NAME --env dev`.
+Deployed servers read secrets from Cloudflare instead of this file: `npm run secrets:dev` copies them from `.dev.vars` without printing them. For production, put the prod bot's values in `apps/server/.prod.vars` (git-ignored) and run `npm run secrets:prod`.
 
 ## 1. OpenAI API key
 
@@ -56,6 +56,12 @@ Leaked token? In BotFather: `/mybots` → your bot → **API Token** → **Revok
    npx wrangler whoami
    ```
    It prints your account name and ID. Nothing to paste anywhere.
+4. Once per account, before the first deploy: open **Workers & Pages** in the [Cloudflare dashboard](https://dash.cloudflare.com). Opening it creates your free `workers.dev` subdomain (the deploy fails with code 10063 until then).
+5. Deploy and copy the secrets into Cloudflare (no values are printed):
+   ```bash
+   npm run deploy:dev
+   npm run secrets:dev
+   ```
 
 ## 4. Even Hub developer access (to run on G2)
 

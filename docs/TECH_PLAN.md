@@ -104,7 +104,7 @@ Only OpenAI is paid (per minute of audio and per token); expect a few dollars ac
 - **Attendees:** every Mini App connection sends Telegram `initData`; the Worker verifies the HMAC (secret = HMAC-SHA256 of the bot token with key `"WebAppData"`) and rejects `auth_date` older than 24 h. The Telegram user ID is mapped to a random per-talk key; names and keys never leave the server.
 - **Speaker:** owns talks by Telegram user ID. Glasses pair once: deep link `t.me/<bot>?start=pair_<nonce>`, or a 6-digit code shown on the lens (Google sign-in does not work in the Even WebView, so pairing replaces login). Codes are single use, 10-minute expiry.
 - **Recording:** mic opens only on *Start the talk*; audio is streamed to transcription and never stored; captions live in memory and are deleted after notes are generated.
-- **Anonymity on the lens:** counts are sent in batches every 15 s + 0–10 s jitter; a confusion signal needs ≥ 3 people.
+- **Anonymity on the lens:** counts are sent in batches every 5 s + 0–3 s jitter; a confusion signal needs ≥ 3 people.
 - **Abuse:** questions pass a word list and an AI check before anyone sees them; 3 questions per person; one *Didn't get that* per person per span.
 - **Bot:** never joins attendee groups (sharing uses inline mode), never an admin.
 
@@ -112,20 +112,25 @@ Only OpenAI is paid (per minute of audio and per token); expect a few dollars ac
 
 One WebSocket per client at `/ws?talk=<id>`. JSON text frames, plus binary frames for audio.
 
+Types live in [`packages/protocol/src/index.ts`](../packages/protocol/src/index.ts). Built so far (Phase 1):
+
 | Direction | Message | Payload |
 |---|---|---|
-| glasses → server | `hello` | `{ role: "speaker", deviceToken }` |
+| glasses → server | `hello` | `{ role: "speaker" }` (pairing token from step 13) |
 | glasses → server | binary | PCM 16 kHz s16le mono, 500 ms per frame (16,000 bytes), only while recording |
-| glasses → server | `action` | `start_talk`, `pause`, `resume`, `end_talk`, `open_item{id}`, `send_check{spanId}`, `close_check`, `start_poll{id}`, `redo_poll{id}`, `close_poll`, `cancel_poll`, `answering{qid}`, `answered{qid}`, `dismiss{id}` |
-| server → glasses | `status` | `{ state, elapsedSec, people }` (bottom strip) |
-| server → glasses | `tray` | `{ items: [{ id, kind: "lost" \| "question" \| "poll", count? }] }` (order = priority) |
-| server → glasses | `card` | `{ kind, ... }` confusion / poll draft / question / check counts / poll bars / recap |
-| miniapp → server | `hello` | `{ role: "attendee", initData }` |
-| miniapp → server | `lost` / `undo_lost` | `{ at }` client time, or `{ sentenceId }` when a caption line is tapped |
-| miniapp → server | `ask`, `upvote`, `vote`, `clarity`, `catchup` | text / ids / answer |
-| server → miniapp | `talk` | `{ state, title, people }` |
-| server → miniapp | `caption` | `{ id, t0, t1, text }` |
-| server → miniapp | `questions`, `poll`, `check`, `notes`, `toast` | as named; `check` goes only to the attendees who marked that span |
+| glasses → server | `action` | `start_talk`, `pause`, `resume`, `end_talk` (`reset_talk` on a local server) |
+| glasses → server | `open_item`, `send_check`, `close_check` | `{ id }`, `{ spanId }`, `{}` |
+| server → glasses | `talk`, `stt` | talk state for the strip; transcription status |
+| server → glasses | `tray` | `{ items: [{ id, kind: "lost", count, people, topic, quote, checking }] }`, newest first, batched |
+| server → glasses | `check` | `{ id, spanId, topic, asked, clearer, stillLost, open }` live; `open: false` once done → result line |
+| miniapp → server | `hello` | `{ role: "attendee", initData }` (or `guestId` where guests are allowed) |
+| miniapp → server | `lost` / `undo_lost` | `{ sentenceId? }` when a caption line is tapped |
+| miniapp → server | `clarity` | `{ checkId, answer: "clearer" \| "still_lost" }` |
+| server → miniapp | `welcome`, `talk`, `caption`, `caption_partial` | anonymous join; talk state; captions |
+| server → miniapp | `me` | the person's own marks `{ id, pending, focusId, others }` (only to them) |
+| server → miniapp | `ask_clarity` / `clarity_closed` | only to the people who marked that span |
+
+Planned: `ask`, `upvote`, `vote`, `catchup`, `questions`, `poll`, `notes` (Phases 3–4).
 
 Clients reconnect with backoff and receive a full state snapshot on `hello`.
 
@@ -145,9 +150,11 @@ Inputs: finalized sentences `{ id, t0, t1, text }` and lost marks `{ key, t }`. 
 | Parameter | Start value | Tune in rehearsal |
 |---|---|---|
 | Link window | 20 s | 15–30 s |
+| Reaction lag (which caption line is "lost here") | 2.5 s | 1.5–4 s |
 | Threshold | max(3, 15% of room) | |
 | Stale after | 120 s without new marks | |
-| Lens batch | 15 s + 0–10 s jitter | |
+| Lens batch | 5 s + 0–3 s jitter | longer if counts feel traceable |
+| Wait for the AI topic | up to 4 s | |
 
 ## 8. Glasses app
 

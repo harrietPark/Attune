@@ -7,7 +7,7 @@
   "entrypoint": "index.html",
   "permissions": [
     { "name": "g2-microphone", "desc": "Transcribe the talk while it is being recorded" },
-    { "name": "network", "desc": "Connect to the Attune server", "whitelist": ["https://attune.example.workers.dev"] }
+    { "name": "network", "desc": "Connect to the Attune server", "whitelist": ["https://attune-dev.harrietsjpark.workers.dev", "https://attune.harrietsjpark.workers.dev"] }
   ],
   "supported_languages": ["en"]
 }

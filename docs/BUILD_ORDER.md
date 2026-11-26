@@ -24,27 +24,34 @@ Deadline **Nov 29, 19:59 UTC**. Target: submitted by **Nov 29, 12:00 UTC** to le
 
 ## Phase 1 · Understanding Loop, end to end (Nov 27)
 
-- [ ] **5. Mini App skeleton** · miniapp + server
+- [x] **5. Mini App skeleton** · miniapp + server
   Telegram WebApp init, `initData` verification (dev mock locally), join → waiting → live screens, captions streaming in.
   *Done when:* captions from step 4 appear in the browser in under 2 s.
-- [ ] **6. First deploy** · server
+  *Status:* done. `initData` is verified on the server (HMAC with the bot token, 24 h max age) and turned into an anonymous per-talk key; a plain browser joins as a guest only where `ALLOW_GUESTS=1` (local, dev).
+- [x] **6. First deploy** · server
   `wrangler deploy --env dev` to `attune-dev.<account>.workers.dev`, secrets with `wrangler secret put`, Mini App served at `/app`, bot webhook set (with `secret_token`), bot's Main Mini App set in @BotFather, glasses `app.json` whitelist.
   *Done when:* the Mini App opens inside Telegram on a real phone and shows live captions.
-- [ ] **7. "Didn't get that"** · miniapp + server
+  *Status:* deployed to <https://attune-dev.harrietsjpark.workers.dev> (Mini App at `/app/`), 4 secrets set, bot webhook + **Join** menu button + `/start` set, glasses `app.json` whitelists the dev and prod hosts. Still to do: Main Mini App in @BotFather (for `t.me/<bot>?startapp=` links), open it on a real phone.
+- [x] **7. "Didn't get that"** · miniapp + server
   Button + Undo, tap links to the sentences of the last 20 s, caption-line tap, batched counts.
   *Done when:* a tap highlights the right caption line and the server logs the span.
-- [ ] **8. Understanding engine** · server
+  *Status:* done. Taps are timed on the audio timeline and focus on what was said 2.5 s before the tap; "Sent · 5 others too · Undo".
+- [x] **8. Understanding engine** · server
   Spans, threshold, lifecycle (signaled → handled / stale) on Durable Object alarms, OpenAI topic label with fallback; unit tests.
   *Done when:* Vitest covers link, merge, threshold and stale cases.
-- [ ] **9. Tray and confusion card** · glasses
+  *Status:* done (15 tests). Batch tick on Durable Object alarms (5 s + 0–3 s jitter); engine saved to storage at each tick. Topic from `gpt-5.4-mini` in about 1 s; a new signal waits up to 4 s for it.
+- [x] **9. Tray and confusion card** · glasses
   Tray image with the selection box (swipe moves, tap opens), confusion card, back.
   *Done when:* 3 taps from phones make `? 3` appear; tap opens `LOST · 3 of N` with the right sentence.
-- [ ] **10. Clarity check** · all
+  *Status:* done in the simulator.
+- [x] **10. Clarity check** · all
   Tap on the card → check to the markers only (haptic sheet in the Mini App) → live counts → result line → tray clears.
   *Done when:* the whole loop runs on G2 with two phones.
-- [ ] **11. Fake audience** · scripts
+  *Status:* the whole loop runs in the simulator with the browser Mini App and fake attendees. On G2 and real phones: after step 6 and developer access.
+- [x] **11. Fake audience** · scripts
   Script that joins N simulated attendees and taps, asks and votes on cue.
   *Done when:* `npm run fake -- --people 23` drives the loop with no real phones.
+  *Status:* done; `--on "peak seat:6"` taps when the speaker says the words, `fake-speaker --demo` plays a one-minute pricing talk.
 
 ## Phase 2 · Telegram integration (Nov 27 night – Nov 28 morning)
 

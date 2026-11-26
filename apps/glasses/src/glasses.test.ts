@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIO_FRAME_BYTES, type TalkState } from '@attune/protocol'
+import { AUDIO_FRAME_BYTES, type CheckState, type LostItem, type TalkState } from '@attune/protocol'
 import { FrameBuffer } from './mic'
-import { endedScreen, liveScreen, menuItems, menuScreen, readyScreen, stripText } from './screens'
+import { TRAY, checkCard, endedScreen, liveScreen, lostCard, menuItems, menuScreen, quoteText, readyScreen, resultText, stripText } from './screens'
 
 const talk: TalkState = { id: 'demo', title: 'Demo talk', status: 'ready', startedAt: null, elapsedBeforeMs: 0, liveSince: null, people: 23 }
+const live = { ...talk, status: 'live' as const, liveSince: 1_000 }
+const item: LostItem = { id: 's1', kind: 'lost', count: 8, people: 23, topic: 'Per-seat pricing', quote: 'Above that, it is eight dollars a seat each month.', checking: false }
+const check: CheckState = { id: 'c1', spanId: 's1', topic: 'Per-seat pricing', asked: 8, clearer: 5, stillLost: 1, open: true }
 
 describe('FrameBuffer', () => {
   it('turns 100 ms mic events into 500 ms frames', () => {
@@ -22,19 +25,43 @@ describe('FrameBuffer', () => {
 describe('screens', () => {
   it('stays within the 8 text/list container budget (+1 capture container)', () => {
     const live = { ...talk, status: 'live' as const, liveSince: Date.now() }
-    for (const s of [readyScreen(talk), liveScreen(live, 'no_key'), menuScreen(live), endedScreen(talk)]) {
-      const count = s.texts.length + (s.list ? 1 : 1)
-      expect(count).toBeLessThanOrEqual(8)
+    const screens = [readyScreen(talk), liveScreen(live, 'no_key'), liveScreen(live, 'on', [item, item], 'Clearer now'), menuScreen(live),
+      endedScreen(talk), lostCard(live, item), checkCard(live, check)]
+    for (const s of screens) {
+      expect(s.texts.length + 1).toBeLessThanOrEqual(8)
+      expect(s.images?.length ?? 0).toBeLessThanOrEqual(4)
     }
   })
 
   it('shows REC and the clock while live', () => {
-    const live = { ...talk, status: 'live' as const, liveSince: 1_000 }
     expect(stripText(live, 62_000)).toBe('●  REC  1:01  ·  23 here')
   })
 
   it('offers resume in the menu while paused', () => {
     expect(menuItems({ ...talk, status: 'paused' })[0]).toBe('Resume recording')
     expect(menuItems({ ...talk, status: 'live' })[0]).toBe('Pause recording')
+  })
+
+  it('shows the tray only while live and only with items', () => {
+    expect(liveScreen(live, 'on').images).toBeUndefined()
+    expect(liveScreen(live, 'on', [item]).images).toEqual([TRAY])
+    expect(liveScreen(live, 'on', [item]).texts.some((t) => t.text === 'Tap  open')).toBe(true)
+    expect(liveScreen({ ...live, status: 'paused' }, 'on', [item]).images).toBeUndefined()
+  })
+
+  it('shows evidence on the card: how many, about what, where', () => {
+    const texts = lostCard(live, item).texts.map((t) => t.text)
+    expect(texts).toContain('LOST  ·  8 of 23')
+    expect(texts).toContain('Per-seat pricing')
+    expect(texts).toContain('“Above that, it is eight dollars a seat each month.”')
+    expect(checkCard(live, check).texts.map((t) => t.text)).toContain('Still lost  1   ·   no answer yet  2')
+    expect(resultText({ ...check, open: false })).toBe('Clearer now  ·  5 of 8   ·   Still lost  1')
+  })
+
+  it('keeps the end of long quotes', () => {
+    const q = quoteText('So the way billing works is that above ten seats it is eight dollars a seat each month, billed on the peak seat count of the cycle.')
+    expect(q.startsWith('“…')).toBe(true)
+    expect(q.endsWith('cycle.”')).toBe(true)
+    expect(q.length).toBeLessThanOrEqual(88)
   })
 })

@@ -2,7 +2,8 @@
 // Usage:
 //   npm run fake-speaker -- --say "Which pricing do you prefer, per seat or per team?"   (macOS voices)
 //   npm run fake-speaker -- --file my-recording.wav        (16 kHz mono 16-bit WAV)
-// Options: --talk demo  --url ws://localhost:8787
+//   npm run fake-speaker -- --demo                          (a one-minute pricing talk, for the Understanding Loop)
+// Options: --talk demo  --url ws://localhost:8787  --keep-live (do not pause at the end)
 import WebSocket from 'ws'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -42,9 +43,24 @@ function readPcm(path) {
   throw new Error('No data chunk')
 }
 
-const say = arg('say')
+// Sentences of the demo talk; [[slnc]] adds the pause that ends a sentence for transcription.
+const DEMO = [
+  'Thanks for coming. Today is about pricing that scales.',
+  'Most teams start small, three or four people.',
+  'So we price per seat, not per room.',
+  'Teams under ten seats are free.',
+  'Above that, it is eight dollars a seat each month, billed on the peak seat count of the cycle.',
+  'Seats are counted once a month, not every day.',
+  'Let me put that another way.',
+  'A team of twelve pays twelve times eight: ninety six dollars a month.',
+  'Okay, quick question for you.',
+  'Which pricing do you prefer, per seat or per team?',
+].join(' [[slnc 1100]] ')
+
+const flag = (name) => process.argv.includes(`--${name}`)
+const say = flag('demo') ? DEMO : arg('say')
 const file = arg('file')
-if (!say && !file) { console.error('Give --say "text" or --file speech.wav'); process.exit(1) }
+if (!say && !file) { console.error('Give --say "text", --demo or --file speech.wav'); process.exit(1) }
 const pcm = readPcm(say ? wavFromSay(say) : file)
 console.log(`Audio: ${(pcm.length / 32000).toFixed(1)} s`)
 
@@ -64,7 +80,7 @@ speaker.on('message', (d) => {
   if (m.type === 'error') console.log(`server error: ${m.message}`)
 })
 await Promise.all([attendee, speaker].map((ws) => new Promise((r, j) => { ws.on('open', r); ws.on('error', j) })))
-attendee.send(JSON.stringify({ type: 'hello', role: 'attendee' }))
+attendee.send(JSON.stringify({ type: 'hello', role: 'attendee', guestId: 'fake-speaker-listener' }))
 speaker.send(JSON.stringify({ type: 'hello', role: 'speaker' }))
 await sleep(500)
 if (talkState?.status === 'ended') { speaker.send(JSON.stringify({ type: 'action', action: 'reset_talk' })); await sleep(300) }
@@ -79,7 +95,7 @@ frames.push(silence, silence, silence)
 for (const f of frames) { speaker.send(f); await sleep(500) }
 
 for (let i = 0; i < 16 && captions === 0; i++) await sleep(500)
-speaker.send(JSON.stringify({ type: 'action', action: 'pause' }))
+if (!flag('keep-live')) speaker.send(JSON.stringify({ type: 'action', action: 'pause' }))
 await sleep(300)
 console.log(captions ? `\nOK: ${captions} caption(s) received.` : '\nNo captions. Check the server log (missing OPENAI_API_KEY?).')
 attendee.close(); speaker.close()
