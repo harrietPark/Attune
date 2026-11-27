@@ -54,6 +54,16 @@ describe('understanding engine', () => {
     expect(e.spans).toHaveLength(1)
   })
 
+  it('after a long pause, the next sentence is a new moment', () => {
+    const e = new UnderstandingEngine()
+    e.addSentence(S(0, 0, 4800), 0)
+    e.addSentence(S(1, 60_000, 64_800), 0) // the speaker showed a video for a minute
+    const a = e.mark('a', 5000, 1000, 'n0')!
+    const b = e.mark('b', 66_000, 2000, 'n1')!
+    expect(a.spanId).not.toBe(b.spanId)
+    expect(e.spans).toHaveLength(2)
+  })
+
   it('keeps distant moments apart', () => {
     const e = talk()
     e.mark('a', 0, 1000, 'n0')
@@ -61,16 +71,17 @@ describe('understanding engine', () => {
     expect(e.spans).toHaveLength(2)
   })
 
-  it('signals at max(3, 15% of the room)', () => {
+  it('signals from the first tap, in any size of room', () => {
     const e = talk()
+    expect(e.evaluate(30, 2000)).toEqual([])
     e.mark('a', 30_000, 1000)
+    expect(e.evaluate(30, 2000)).toHaveLength(1)
+    expect(e.tray(30)[0]).toMatchObject({ kind: 'lost', count: 1, people: 30 })
     e.mark('b', 30_000, 1000)
-    expect(e.evaluate(10, 2000)).toEqual([])
     e.mark('c', 30_000, 1000)
-    expect(e.evaluate(30, 2000)).toEqual([]) // 30 people need 5
-    expect(e.evaluate(10, 2000)).toHaveLength(1)
-    const [item] = e.tray(10)
-    expect(item).toMatchObject({ kind: 'lost', count: 3, people: 10, checking: false, quote: 'Sentence number 5 here.' })
+    expect(e.evaluate(30, 2000)).toEqual([]) // already a signal: the count grows
+    const [item] = e.tray(30)
+    expect(item).toMatchObject({ kind: 'lost', count: 3, people: 30, checking: false, quote: 'Sentence number 5 here.' })
     expect(item.topic).toBe('Sentence number 5 here')
   })
 

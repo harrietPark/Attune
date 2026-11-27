@@ -35,6 +35,13 @@ async function call(env: Env, method: string, body: object): Promise<unknown> {
   return json?.result
 }
 
+/** A message from the bot to someone who has a chat with it (or allowed it to write). True when delivered. */
+export async function sendText(env: Env, chatId: string, html: string): Promise<boolean> {
+  if (!env.TELEGRAM_BOT_TOKEN) return false
+  const result = await call(env, 'sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } })
+  return !!result
+}
+
 const directory = (env: Env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('main'))
 
 /** What attendees scan or tap: opens the bot's Main Mini App with the talk as start_param. */
@@ -59,7 +66,7 @@ export async function handleUpdate(update: Update, env: Env, origin: string): Pr
 
   if (command === '/start' && arg.startsWith('pair_')) return replyPairing(env, chat, uid, await directory(env).pairConfirm({ link: arg.slice(5) }, uid))
   if (command === '/start' && arg.startsWith('join_')) return sendJoin(env, chat, origin, arg.slice(5))
-  if (command === '/start' || command === '/help') return sendWelcome(env, chat, origin)
+  if (command === '/start' || command === '/help') return sendWelcome(env, chat)
   if (command === '/new') {
     if (arg) return createTalk(env, chat, uid, origin, arg)
     await call(env, 'sendMessage', {
@@ -79,7 +86,7 @@ export async function handleUpdate(update: Update, env: Env, origin: string): Pr
   })
 }
 
-async function sendWelcome(env: Env, chat: number, origin: string): Promise<void> {
+async function sendWelcome(env: Env, chat: number): Promise<void> {
   await call(env, 'sendMessage', {
     chat_id: chat,
     parse_mode: 'HTML',
@@ -89,7 +96,6 @@ async function sendWelcome(env: Env, chat: number, origin: string): Promise<void
       'To connect your Even G2, open Attune on the glasses and send me the 6-digit code they show.\n\n' +
       '<b>Attendees:</b> scan the QR on the slides or tap the link the speaker shared. ' +
       'You stay anonymous: the speaker sees how many people got lost and where, never who.',
-    reply_markup: { inline_keyboard: [[{ text: 'Try the demo talk', web_app: { url: miniAppUrl(origin, 'demo') } }]] },
   })
 }
 

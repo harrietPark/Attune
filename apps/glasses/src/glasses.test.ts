@@ -38,6 +38,9 @@ describe('screens', () => {
 
   it('shows REC and the clock while live', () => {
     expect(stripText(live, 62_000)).toBe('●  REC  1:01  ·  23 here')
+    expect(stripText(live, 62_000, 1)).toBe('●  REC  1:01  ·  23 here  ·  1 good point')
+    expect(stripText(live, 62_000, 4)).toBe('●  REC  1:01  ·  23 here  ·  4 good points')
+    expect(stripText(live, 62_000, 4).length).toBeLessThanOrEqual(46) // fits the 528 px strip
   })
 
   it('offers resume in the menu while paused', () => {
@@ -78,5 +81,42 @@ describe('screens', () => {
     expect(questionCard(live, q, 0, 3).texts.map((t) => t.text)).toContain('QUESTION 1 OF 3  ·  ▲ 8')
     expect(pollLiveCard(live, poll).texts.map((t) => t.text)).toContain('Per seat  6     Per team  3     Usage  2')
     expect(pollResultText({ ...poll, open: false })).toBe('Poll  ·  Per seat 55%  ·  Per team 27%  ·  Usage 18%')
+  })
+
+  it('shows the recap when the talk ends', () => {
+    const ended = { ...talk, status: 'ended' as const, elapsedBeforeMs: 41 * 60_000 }
+    expect(endedScreen(ended).texts.map((t) => t.text)).toContain('Recording stopped. Preparing your recap…')
+    const sc = endedScreen(ended, {
+      title: 'T', durationMs: 1, peak: 23, summary: [],
+      lost: [{ topic: 'Per-seat pricing', quote: 'q', count: 8, check: { asked: 8, clearer: 6, stillLost: 2 } }, { topic: 'x', quote: 'y', count: 3, check: null }],
+      questions: [{ text: 'a', votes: 1, status: 'answered' }, { text: 'b', votes: 0, status: 'open' }],
+      polls: [{ question: 'Which?', options: ['Per seat', 'Per team'], votes: [6, 3], total: 9 }],
+      likes: 0, liked: [],
+    })
+    expect(sc.texts.map((t) => t.text)).toEqual([
+      'TALK ENDED  ·  41:00  ·  23 PEOPLE',
+      'Lost 2×  ·  checked 1  ·  clearer 6 of 8',
+      'Questions 2  ·  answered 1',
+      'Poll  ·  Per seat 67%  ·  Per team 33%',
+      'Recap in your Telegram chat. Transcript deleted.',
+      '2×  exit',
+    ])
+    expect(sc.texts.length + 1).toBeLessThanOrEqual(8)
+  })
+
+  it('adds the good points to the recap and keeps four lines above the footer', () => {
+    const ended = { ...talk, status: 'ended' as const, elapsedBeforeMs: 41 * 60_000 }
+    const sc = endedScreen(ended, {
+      title: 'T', durationMs: 1, peak: 23, summary: [],
+      lost: [{ topic: 'Per-seat pricing', quote: 'q', count: 6, check: { asked: 6, clearer: 5, stillLost: 1 } }],
+      questions: [{ text: 'a', votes: 1, status: 'answered' }],
+      polls: [{ question: 'Which?', options: ['Per seat', 'Per team'], votes: [6, 3], total: 9 }],
+      likes: 12, liked: [{ t: 42_000, quote: 'Teams under ten seats are free.', count: 5 }],
+    })
+    expect(sc.texts.map((t) => t.text)).toContain('Good points 12  ·  most at 0:42')
+    expect(sc.texts.length + 1).toBeLessThanOrEqual(8)
+    const body = sc.texts.slice(1, 5)
+    const footer = sc.texts[5]
+    for (const t of body) expect(t.y + t.h).toBeLessThanOrEqual(footer.y)
   })
 })

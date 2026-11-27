@@ -91,11 +91,13 @@ Secrets (`.dev.vars` locally, `wrangler secret put` in Cloudflare, never in git 
 
 **Staying inside the free plan** ([limits](https://developers.cloudflare.com/durable-objects/platform/limits/)): over the limit, calls fail instead of billing.
 
-| Free quota per day | Attune usage | How |
+| Free quota per day | Attune per talk-hour (30 people) | How |
 |---|---|---|
-| 100,000 Durable Object requests (WebSocket messages count) | Glasses audio in 500 ms chunks ≈ 7,200 messages per talk-hour; attendee messages are tiny | Batch audio; batch lens updates every 15 s |
-| 13,000 GB-s duration | ≈ 450 GB-s per talk-hour | Use the WebSocket Hibernation API so idle talks cost nothing |
-| 100,000 SQLite rows written | A few hundred per talk | Live state stays in memory |
+| 100,000 Durable Object requests | Audio 7,200 (500 ms frames) + batch alarms ≈ 600 + attendee actions ≈ 300 + keep-alive pings ≈ 4,300 if they count ≈ **12,400** worst case → about 8 talk-hours a day | 500 ms audio frames; pings every 25 s and answered by `setWebSocketAutoResponse` (no wake-up, no duration); Cloudflare bills incoming WebSocket messages at 20:1, but its docs do not say whether that ratio applies to the free daily limit, so the worst case assumes it does not |
+| 13,000 GB-s duration | ≈ 450 GB-s | WebSocket Hibernation API; auto-responses add no duration |
+| 100,000 SQLite rows written | ≈ 1,300 (engine saved at each batch tick, alarms count as a write) | Live state in memory, saved at ticks |
+
+Source: [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) (free limits reset at 00:00 UTC; over a limit, further operations fail instead of billing).
 
 Only OpenAI is paid (per minute of audio and per token); expect a few dollars across all rehearsals. See [OpenAI pricing](https://openai.com/api/pricing).
 
@@ -151,7 +153,7 @@ Inputs: finalized sentences `{ id, t0, t1, text }` and lost marks `{ key, t }`. 
 |---|---|---|
 | Link window | 20 s | 15–30 s |
 | Reaction lag (which caption line is "lost here") | 2.5 s | 1.5–4 s |
-| Threshold | max(3, 15% of room) | |
+| Threshold | 1 tap (the corner count grows from there) | |
 | Stale after | 120 s without new marks | |
 | Lens batch | 5 s + 0–3 s jitter | longer if counts feel traceable |
 | Wait for the AI topic | up to 4 s | |
@@ -179,7 +181,7 @@ Mic: `audioControl(true, AudioInputSource.Glasses)` after `createStartUpPageCont
 
 ## 9. Mini App
 
-Screens: join (anonymous note, *Send me my notes* → `requestWriteAccess()`), waiting room, **Live** tab (captions + *Didn't get that* + *Ask*), **Questions** tab (list, upvote, status), sheets (clarity check, poll, Catch me up), notes. Telegram features: `initData`, `start_param`, theme CSS variables, MainButton, `HapticFeedback` on clarity checks and polls. Reference prototype: https://claude.ai/artifact/QC2XkgJqjpwZXiaKAFjFJ1
+Screens: join (anonymous note, *Send me my notes* → `requestWriteAccess()`), waiting room, **Live** tab (captions + *Didn't get that* + *Ask*), **Questions** tab (list, upvote, status), sheets (clarity check, poll, Catch me up), notes. Telegram features: `initData`, `start_param`, theme CSS variables, MainButton. No haptics: the phone never vibrates during a talk. Reference prototype: https://claude.ai/artifact/QC2XkgJqjpwZXiaKAFjFJ1
 
 ## 10. AI calls (OpenAI)
 

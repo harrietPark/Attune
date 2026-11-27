@@ -11,6 +11,7 @@ describe('protocol helpers', () => {
   it('formats the status-strip clock', () => {
     expect(formatClock(0)).toBe('0:00')
     expect(formatClock(61_900)).toBe('1:01')
+    expect(formatClock(3_909_000)).toBe('1:05:09')
     expect(formatClock(754_000)).toBe('12:34')
   })
 

@@ -14,6 +14,7 @@ export class Connection {
   private retry = 0
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private stopped = false
+  private lastPong = Date.now()
 
   constructor(
     private readonly url: string,
@@ -50,15 +51,27 @@ export class Connection {
     this.ws = ws
     ws.onopen = () => {
       this.retry = 0
+      this.lastPong = Date.now()
       this.clearPing()
-      this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 30_000)
+      // Every 15 s: a ping the server answers without waking the talk. No pong for 40 s means the socket
+      // died without closing (Wi-Fi drop, phone sleep): replace it instead of waiting for TCP to notice.
+      this.pingTimer = setInterval(() => {
+        if (this.ws !== ws) return
+        if (Date.now() - this.lastPong > 40_000) return this.replace(ws)
+        this.send({ type: 'ping' })
+      }, 15_000)
       this.events.onOpen()
     }
     ws.onmessage = (e) => {
       if (typeof e.data !== 'string') return
-      try { this.events.onMessage(JSON.parse(e.data) as ServerMessage) } catch { /* ignore bad frames */ }
+      try {
+        const m = JSON.parse(e.data) as ServerMessage
+        if (m.type === 'pong') { this.lastPong = Date.now(); return }
+        this.events.onMessage(m)
+      } catch { /* ignore bad frames */ }
     }
     ws.onclose = (e) => {
+      if (this.ws !== ws) return // replaced already
       this.clearPing()
       if (this.stopped) return
       if (e.code === 4001 || e.code === 4003) {
@@ -71,6 +84,14 @@ export class Connection {
       setTimeout(() => { if (!this.stopped) this.open() }, wait)
     }
     ws.onerror = () => { /* onclose follows */ }
+  }
+
+  private replace(dead: WebSocket): void {
+    this.clearPing()
+    this.ws = null
+    try { dead.close() } catch { /* already closed */ }
+    this.events.onClose(0)
+    if (!this.stopped) this.open()
   }
 
   private clearPing(): void {

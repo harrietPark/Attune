@@ -3,11 +3,13 @@
 import {
   elapsedMs,
   formatClock,
+  percents,
   type CheckState,
   type LostItem,
   type PollItem,
   type PollState,
   type QuestionInfo,
+  type Recap,
   type TalkState,
   type TrayItem,
 } from '@attune/protocol'
@@ -66,9 +68,15 @@ export const TRAY: ImageSpec = { id: 60, name: 'tray', x: 316, y: 4, w: 256, h: 
 
 export type SttState = 'off' | 'connecting' | 'on' | 'no_key' | 'error'
 
-export function stripText(talk: TalkState, now = Date.now()): string {
+/** "Good point" taps in the last minute, from the server. Shown in the strip only: nothing to open. */
+let goodPoints = 0
+export function setGoodPoints(n: number): void {
+  goodPoints = Math.max(0, n)
+}
+
+export function stripText(talk: TalkState, now = Date.now(), good = goodPoints): string {
   const clock = formatClock(elapsedMs(talk, now))
-  if (talk.status === 'live') return `●  REC  ${clock}  ·  ${talk.people} here`
+  if (talk.status === 'live') return `●  REC  ${clock}  ·  ${talk.people} here${good ? `  ·  ${good} good point${good === 1 ? '' : 's'}` : ''}`
   if (talk.status === 'paused') return `PAUSED  ${clock}  ·  ${talk.people} here  ·  not recording`
   return `${talk.people} here`
 }
@@ -256,8 +264,8 @@ export function pollCounts(poll: PollState): string {
 }
 
 export function pollResultText(poll: PollState): string {
-  const pct = (n: number) => (poll.total ? Math.round((n / poll.total) * 100) : 0)
-  return `Poll  ·  ${poll.options.map((o, i) => `${o} ${pct(poll.votes[i])}%`).join('  ·  ')}`
+  const pct = percents(poll.votes)
+  return `Poll  ·  ${poll.options.map((o, i) => `${o} ${pct[i]}%`).join('  ·  ')}`
 }
 
 /** The line shown for a few seconds after the speaker taps done. */
@@ -291,12 +299,40 @@ export function menuItems(talk: TalkState): string[] {
   return [talk.status === 'paused' ? 'Resume recording' : 'Pause recording', 'End the talk', 'Back']
 }
 
-export function endedScreen(talk: TalkState): Screen {
+export function endedScreen(talk: TalkState, recap: Recap | null = null): Screen {
+  const n = recap?.peak ?? talk.people
+  const head = `TALK ENDED  ·  ${formatClock(talk.elapsedBeforeMs)}  ·  ${n} ${n === 1 ? 'PERSON' : 'PEOPLE'}`
+  if (!recap) {
+    return {
+      key: 'ended',
+      texts: [
+        { x: 24, y: 24, w: 528, h: 34, text: head, color: MID },
+        { x: 24, y: 72, w: 528, h: 34, text: 'Recording stopped. Preparing your recap…', color: BODY },
+        { x: 24, y: 236, w: 528, h: 34, text: '2×  exit', color: DIM },
+      ],
+    }
+  }
+  const checked = recap.lost.filter((l) => l.check)
+  const clearer = checked.reduce((n, l) => n + (l.check?.clearer ?? 0), 0)
+  const asked = checked.reduce((n, l) => n + (l.check?.asked ?? 0), 0)
+  const answered = recap.questions.filter((q) => q.status === 'answered').length
+  const poll = recap.polls[recap.polls.length - 1]
+  const lines = [
+    recap.lost.length
+      ? `Lost ${recap.lost.length}×${checked.length ? `  ·  checked ${checked.length}  ·  clearer ${clearer} of ${asked}` : ''}`
+      : 'Nobody signalled being lost',
+    recap.questions.length ? `Questions ${recap.questions.length}  ·  answered ${answered}` : 'No questions',
+    poll ? `Poll  ·  ${poll.options.map((o, i) => `${o} ${percents(poll.votes)[i]}%`).join('  ·  ')}` : '',
+    recap.likes ? `Good points ${recap.likes}${recap.liked[0] ? `  ·  most at ${formatClock(recap.liked[0].t)}` : ''}` : '',
+  ].filter(Boolean)
+  // Four lines fit above the footer only a little closer together.
+  const [top, gap, h] = lines.length > 3 ? [64, 32, 32] : [70, 36, 34]
   return {
-    key: 'ended',
+    key: `ended:${JSON.stringify(lines)}`,
     texts: [
-      { x: 24, y: 24, w: 528, h: 34, text: `TALK ENDED  ·  ${formatClock(talk.elapsedBeforeMs)}  ·  ${talk.people} PEOPLE`, color: MID },
-      { x: 24, y: 72, w: 528, h: 34, text: 'Recording stopped.', color: BODY },
+      { x: 24, y: 24, w: 528, h: 34, text: head, color: MID },
+      ...lines.map((text, i) => ({ x: 24, y: top + i * gap, w: 528, h, text, color: BODY })),
+      { x: 24, y: 196, w: 528, h: 34, text: 'Recap in your Telegram chat. Transcript deleted.', color: DIM },
       { x: 24, y: 236, w: 528, h: 34, text: '2×  exit', color: DIM },
     ],
   }

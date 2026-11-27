@@ -14,6 +14,7 @@ dist/
 .prod.vars
 !.dev.vars.example
 
-# local test audio and OS files
+# local test audio, demo recordings and OS files
 scripts/audio/
+recordings/
 .DS_Store

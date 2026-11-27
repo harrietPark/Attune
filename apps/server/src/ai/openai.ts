@@ -75,7 +75,9 @@ export async function classifyPoll(cfg: AiConfig, sentence: string, before: stri
       'yes/no question: options "Yes" and "No"); "open" for a question that needs free-text answers; "rhetorical" when ' +
       'the speaker answers it themselves or it is not really for the audience; "none" when it is not a question. ' +
       'For a poll, question: the question as the speaker meant it, at most 80 characters; options: 2 to 4 short ' +
-      'choices in the speaker’s words, at most 24 characters each, no punctuation. Otherwise question "" and options [].',
+      'choices in the speaker’s words, at most 24 characters each, no punctuation. Otherwise question "" and options []. ' +
+      'The choices may be in Earlier (said just before) or in the last sentence. A which/what question whose choices ' +
+      'are in neither is "none": they usually come in the next sentence. Never invent Yes/No for a which/what question.',
     `Earlier: ${before.join(' ').slice(-500)}\n\nLast sentence: ${sentence.slice(0, 400)}`,
     {
       type: 'object',
@@ -107,4 +109,40 @@ export async function moderateQuestion(cfg: AiConfig, text: string, talkTitle: s
       additionalProperties: false,
     },
   )
+}
+
+const lines = { type: 'object', properties: { lines: { type: 'array', items: { type: 'string' } } }, required: ['lines'], additionalProperties: false }
+
+function clip(out: { lines: string[] } | null, n: number, max: number): string[] {
+  return (out?.lines ?? []).map((l) => l.trim().replace(/^[-•·]\s*/, '')).filter(Boolean).slice(0, n).map((l) => (l.length > max ? `${l.slice(0, max - 1)}…` : l))
+}
+
+/** Three short lines on what the talk covered, for the recap and everyone's notes. */
+export async function summarizeTalk(cfg: AiConfig, title: string, transcript: string[]): Promise<string[]> {
+  if (transcript.length === 0) return []
+  const text = transcript.join(' ')
+  const out = await json<{ lines: string[] }>(
+    cfg,
+    'summary',
+    'Summarize a live talk from its transcript in exactly 3 short lines, at most 90 characters each, in the speaker’s ' +
+      'own terms. Facts and decisions only, no opinions, no "the speaker said". Plain sentences without bullets.',
+    `Talk: ${title}\n\nTranscript: ${text.length > 40_000 ? text.slice(-40_000) : text}`,
+    lines,
+  )
+  return clip(out, 3, 100)
+}
+
+/** Three very short lines on the last few minutes, for someone who drifted off. */
+export async function catchUp(cfg: AiConfig, recent: string[]): Promise<string[]> {
+  if (recent.length === 0) return []
+  const out = await json<{ lines: string[] }>(
+    cfg,
+    'catch_up',
+    'Someone in the audience drifted off. From the last minutes of a live talk, write the 3 most important points, ' +
+      'in order. Each line is one complete point of at most 40 characters, compressed like a note: "Above 10 seats: ' +
+      '$8 per seat a month". Never split one sentence across lines. No bullets, no "the speaker".',
+    recent.join(' ').slice(-6000),
+    lines,
+  )
+  return clip(out, 3, 48)
 }

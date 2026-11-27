@@ -63,6 +63,8 @@ export interface Span {
   topic: string | null
   /** Talk time when the speaker first opened the card; what follows is the re-explanation. */
   openedT: number | null
+  /** Talk time when the speaker sent the clarity check: the end of the re-explanation. */
+  checkT?: number | null
   reexplainIds: string[]
 }
 
@@ -204,6 +206,7 @@ export class UnderstandingEngine {
     if (running) this.closeCheck(now)
     const last = this.sentence(span.sentenceIds[span.sentenceIds.length - 1])
     const from = span.openedT ?? last?.t1 ?? t
+    span.checkT = t
     span.reexplainIds = this.s.sentences.filter((sn) => sn.t0 >= from && sn.t0 <= t).map((sn) => sn.id)
     const check: Check = {
       id: `c${++this.s.seq}`, spanId, asked: this.markersOf(spanId), answers: {}, open: true, startedAt: now, closedAt: null,
@@ -368,10 +371,18 @@ export class UnderstandingEngine {
 
   private assign(m: Mark, now: number): void {
     const idx = m.sentenceIds.map((id) => this.index.get(id)!).sort((a, b) => a - b)
+    const sents = this.s.sentences
+    // Next to each other in the talk *and* in time: after a long pause (a demo, a video) the next
+    // sentence is a new moment, not more of the old confusion.
+    const near = (i: number, j: number) => {
+      const a = sents[Math.min(i, j)]
+      const b = sents[Math.max(i, j)]
+      return !!a && !!b && b.t0 - a.t1 <= this.cfg.linkWindowMs
+    }
     const touches = (span: Span) =>
       span.sentenceIds.some((id) => {
         const i = this.index.get(id)!
-        return idx.some((j) => Math.abs(i - j) <= 1)
+        return idx.some((j) => Math.abs(i - j) <= 1 && near(i, j))
       })
     const touching = this.s.spans.filter((s) => isOpen(s) && touches(s)).sort((a, b) => a.createdAt - b.createdAt)
 

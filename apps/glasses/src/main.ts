@@ -14,7 +14,7 @@ import {
   TextContainerUpgrade,
   waitForEvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
-import type { CheckState, ClientMessage, PollState, ServerMessage, SpeakerAction, TalkState, TrayItem } from '@attune/protocol'
+import type { CheckState, ClientMessage, PollState, Recap, ServerMessage, SpeakerAction, TalkState, TrayItem } from '@attune/protocol'
 import { Connection, pairStart, pairStatus, serverUrl, speakerTalk } from './connection'
 import { toGesture, type Gesture } from './input'
 import { FrameBuffer } from './mic'
@@ -40,6 +40,7 @@ import {
   pairingScreen,
   readyScreen,
   resultText,
+  setGoodPoints,
   stripText,
   type Screen,
   type SttState,
@@ -99,6 +100,7 @@ let sel = 0
 let card: Card = null
 let check: CheckState | null = null
 let pollLive: PollState | null = null
+let recap: Recap | null = null
 let pollListening = false
 let result: string | null = null
 let resultTimer: ReturnType<typeof setTimeout> | undefined
@@ -167,7 +169,7 @@ function currentScreen(): Screen {
   if (!talk || !conn?.isOpen) return connectingScreen(connectDetail)
   if (menuOpen && (talk.status === 'live' || talk.status === 'paused')) return menuScreen(talk)
   if (talk.status === 'ready') return readyScreen(talk)
-  if (talk.status === 'ended') return endedScreen(talk)
+  if (talk.status === 'ended') return endedScreen(talk, recap)
   if (talk.status === 'live' && card) {
     const screen = cardScreen(talk, card)
     if (screen) return screen
@@ -328,6 +330,14 @@ function onServer(m: ServerMessage): void {
       sel = i >= 0 ? i : 0
       break
     }
+    case 'likes':
+      setGoodPoints(m.recent)
+      void updateStrip()
+      break
+    case 'recap':
+      recap = m.recap
+      log(`recap: lost ${m.recap.lost.length}, questions ${m.recap.questions.length}, polls ${m.recap.polls.length}`)
+      break
     case 'poll_live': {
       const wasOpen = pollLive?.open
       if (m.poll && !m.poll.open && wasOpen) showResult(pollResultText(m.poll))

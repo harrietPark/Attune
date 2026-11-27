@@ -4,6 +4,8 @@ import {
   QUESTION_MAX_CHARS,
   SENT_STATE_MS,
   formatClock,
+  percents,
+  type Notes,
   type PollView,
   type QuestionView,
   type ClarityAnswer,
@@ -13,15 +15,30 @@ import {
   type ServerMessage,
   type TalkState,
 } from '@attune/protocol'
-import { attentionFeel, doneFeel, initData, initTelegram, inTelegram, mainButton, onActivated, startParam, tapFeel } from './telegram'
+import { initData, initTelegram, inTelegram, mainButton, onActivated, requestWriteAccess, startParam } from './telegram'
 
 initTelegram()
 
 const TALK_RE = /^[a-zA-Z0-9_-]{1,40}$/
 const fromUrl = new URLSearchParams(location.search).get('talk')
-const talkId = [startParam(), fromUrl].find((t): t is string => !!t && TALK_RE.test(t)) ?? 'demo'
+const chosen = [startParam(), fromUrl].find((t): t is string => !!t && TALK_RE.test(t))
+const talkId = chosen ?? 'demo'
+/** Opened without a talk (from the bot's menu, say): outside local development there is nothing to join. */
+const NO_TALK = 'no-talk'
+const noTalk = !chosen && !import.meta.env.DEV
 
 const $ = (id: string) => document.getElementById(id)!
+
+/** One icon family (24px grid, 2.2 stroke, round joins), drawn inline so it takes the text color. */
+const svg = (d: string) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
+const ICON = {
+  check: svg('<path d="M20 6 9 17l-5-5"/>'),
+  seen: svg('<path d="M17 6 7 16l-4-4"/><path d="m22 9-7 7-1.2-1.2"/>'),
+  up: svg('<path d="m6 15 6-6 6 6"/>'),
+  send: svg('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'),
+  rewind: svg('<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/>'),
+  thumb: svg('<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>'),
+}
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 function stored(key: string, value?: string): string | null {
@@ -49,6 +66,10 @@ let joined = stored(`attune.joined.${talkId}`) === '1'
 const captions = new Map<string, Sentence>()
 let partial = ''
 let mine: MyMark[] = []
+/** Local time of the last "Good point" tap; the button shows a check for a moment after it. */
+let likedAt: number | null = null
+let likeTimer: ReturnType<typeof setTimeout> | undefined
+const LIKED_STATE_MS = 2200
 /** Local time of the last tap; the button shows "Sent · Undo" for SENT_STATE_MS after it. */
 let sentAt: number | null = null
 let sentTimer: ReturnType<typeof setTimeout> | undefined
@@ -66,6 +87,10 @@ let poll: PollView | null = null
 let pollSheet = false
 /** Each poll opens its sheet once, when it starts. */
 let pollAutoOpened = ''
+let notes: Notes | null = null
+/** "Send me my notes afterwards" on the join screen (Telegram only). */
+let wantNotes = stored(`attune.notes.${talkId}`) !== '0'
+let catchup: { lines: string[]; message?: string; loading: boolean } | null = null
 
 // ---- connection ---------------------------------------------------------------
 
@@ -87,7 +112,7 @@ function connect(): void {
     if (ws !== sock) return
     ws = null
     joinedRoom = false
-    if (e.code === 4001) return render()
+    if (e.code === 4001 || e.code === 4004) return render()
     const wait = Math.min(10_000, 800 * 2 ** retry++)
     $('sub').textContent = 'Reconnecting…'
     reconnectTimer = setTimeout(connect, wait)
@@ -148,12 +173,14 @@ document.addEventListener('visibilitychange', rejoinIfNeeded)
 window.addEventListener('focus', rejoinIfNeeded)
 window.addEventListener('online', rejoinIfNeeded)
 onActivated(rejoinIfNeeded)
+// Every 25 s while visible (a dead socket on return is caught at once by rejoinIfNeeded above).
+// Kept sparse: on the free plan each ping may count as a Durable Object request.
 setInterval(() => {
   if (document.visibilityState !== 'visible' || denied) return
-  if (ws?.readyState === WebSocket.OPEN && Date.now() - lastPong > 30_000) return reconnectNow()
+  if (ws?.readyState === WebSocket.OPEN && Date.now() - lastPong > 60_000) return reconnectNow()
   if (ws?.readyState === WebSocket.OPEN) ws.send(PING)
   else if (!ws) rejoinIfNeeded()
-}, 10_000)
+}, 25_000)
 
 function onServer(m: ServerMessage): void {
   switch (m.type) {
@@ -212,7 +239,6 @@ function onServer(m: ServerMessage): void {
       if (poll?.open && poll.id !== pollAutoOpened) {
         pollAutoOpened = poll.id
         pollSheet = true
-        attentionFeel()
       }
       if (before?.open && poll && !poll.open) toast('Poll closed: results are in.')
       if (before?.open && !poll) {
@@ -221,10 +247,17 @@ function onServer(m: ServerMessage): void {
       }
       break
     }
+    case 'notes':
+      notes = m.notes
+      break
+    case 'catchup':
+      catchup = { lines: m.lines, message: m.message, loading: false }
+      break
+    case 'liked':
+      break // the button already shows the check
     case 'ask_clarity':
       ask = { checkId: m.checkId, topic: m.topic, quote: m.quote }
       answered = null
-      attentionFeel()
       break
     case 'clarity_closed':
       if (ask?.checkId === m.checkId) {
@@ -234,7 +267,7 @@ function onServer(m: ServerMessage): void {
       break
     case 'error':
       if (unconfirmed) { clearTimeout(unconfirmed.timer); unconfirmed = null }
-      if (/Open Attune from Telegram/.test(m.message)) denied = m.message
+      if (/Open Attune from Telegram|doesn’t exist/.test(m.message)) denied = m.message
       else {
         toast(m.message)
         sentAt = null
@@ -253,9 +286,10 @@ type ViewKey = 'denied' | 'connecting' | 'join' | 'ready' | 'live' | 'ended'
 function viewKey(): ViewKey {
   if (denied) return 'denied'
   if (!talk) return 'connecting'
+  // Nothing to join once it is over: show the notes (or the summary) straight away.
+  if (talk.status === 'ended') return 'ended'
   if (!joined) return 'join'
   if (talk.status === 'ready') return 'ready'
-  if (talk.status === 'ended') return 'ended'
   return 'live'
 }
 
@@ -282,6 +316,7 @@ function render(): void {
   }
   if (tab === 'questions') renderQuestions()
   else renderPinned()
+  if (view === 'ended') renderNotes()
   if (view === 'live' && tab === 'live') {
     const p = document.getElementById('partial')
     if (p) p.textContent = partial
@@ -308,36 +343,78 @@ function renderHeader(): void {
 function mainHtml(view: ViewKey): string {
   switch (view) {
     case 'denied':
-      return `<div class="card"><span class="t">Open Attune in Telegram</span>
-        <span>${esc(denied ?? '')}</span>
-        <span class="hint">Scan the QR on the slides or tap the link the speaker shared.</span></div>`
+      if (denied === NO_TALK) {
+        return `<div class="card head"><span class="t">Open a talk to join</span>
+          <span class="hint">Scan the QR on the slides, or tap the link the speaker shared in your group.</span></div>`
+      }
+      return /doesn’t exist/.test(denied ?? '')
+        ? `<div class="card head"><span class="t">This talk doesn’t exist</span>
+            <span class="hint">The link may be mistyped or from another event. Scan the QR on the slides or tap the link the speaker shared.</span></div>`
+        : `<div class="card head"><span class="t">Open Attune in Telegram</span>
+            <span class="hint">${esc(denied ?? '')} Scan the QR on the slides or tap the link the speaker shared.</span></div>`
     case 'connecting':
       return `<div class="card"><span class="hint">Joining the talk…</span></div>`
     case 'join':
       return `
-        <div class="card"><span class="lbl">${talk?.status === 'live' ? 'Live now' : talk?.status === 'paused' ? 'Paused' : 'Talk'}</span>
-          <span class="t">${esc(talk?.title ?? '')}</span><span class="hint">${peopleHere(talk?.people ?? 0)}</span></div>
-        <div class="card"><span>Didn’t get something? Tap <b>Didn’t get that</b> once.</span>
-          <span class="hint">The speaker sees how many people got lost and at which sentence, never who.</span></div>
-        <div class="card"><span>Live captions while the talk runs.</span>
-          <span class="hint">Recording starts only when the speaker starts the talk. Audio is never stored.</span></div>
-        ${guest ? '<div class="card"><span class="hint">Browser preview: you joined as a guest. In Telegram you join with one tap.</span></div>' : ''}
+        <div class="card list">
+          <div><span>Didn’t get something? Tap <b>Didn’t get that</b> once.</span>
+            <span class="hint">The speaker sees how many people got lost and at which sentence, never who.</span></div>
+          <div><span>A point landed? Tap <b>Good point</b>.</span>
+            <span class="hint">The speaker sees a count, and the recap shows what landed.</span></div>
+          <div><span>Live captions while the talk runs.</span>
+            <span class="hint">Recording starts only when the speaker starts the talk. Audio is never stored.</span></div>
+        </div>
+        ${inTelegram ? `<div class="card"><div class="row"><span id="notesLbl">Send me my notes afterwards</span>
+          <button type="button" class="switch" role="switch" aria-labelledby="notesLbl" aria-checked="${wantNotes}" data-notes></button></div>
+          <span class="hint">Where you got lost and how it was re-explained, the good points you marked, and a short summary. Telegram asks if Attune may message you.</span></div>` : ''}
+        ${guest ? '<p class="hint note">Browser preview: you joined as a guest. In Telegram you join with one tap.</p>' : ''}
         <button type="button" class="primary" id="join">Join</button>`
     case 'ready':
-      return `<div id="pinned" class="pinned"></div><div class="card"><span class="lbl">Starts soon</span><span class="t">The speaker hasn’t started yet.</span>
+      return `<div id="pinned" class="pinned"></div><div class="card head"><span class="t">The speaker hasn’t started yet.</span>
         <span class="hint">Nothing is recorded before the talk starts. Live captions will appear here.</span></div>
         <div class="card"><span>Have a question already? It’s anonymous.</span><button type="button" class="linkish" data-tab="questions">Ask it now →</button></div>`
     case 'ended':
-      return `<div class="card"><span class="lbl">Ended</span><span class="t">Thanks for joining.</span>
-        <span class="hint">Recording stopped and the audio was never stored.</span></div>`
+      return `<div id="notes" style="display:flex;flex-direction:column;gap:8px"></div>`
     case 'live':
-      return `<div id="pinned" class="pinned"></div><div class="caps" id="caps"><div class="caps-hint">Live captions · tap the exact line you didn’t get</div>
+      // The chip is a direct child of the scrolling area so it can stay at the top while captions scroll.
+      return `<div class="stick"><button type="button" class="chip" data-catchup>${ICON.rewind}Catch me up</button></div>
+        <div id="pinned" class="pinned"></div><div class="caps" id="caps"><div class="caps-hint">Live captions · tap the exact line you didn’t get</div>
         <div class="empty" id="empty">Captions appear here as the speaker talks.</div></div>
         <div class="partial" id="partial" aria-live="off"></div>`
   }
 }
 
 // ---- questions and polls -------------------------------------------------------------
+
+let notesKey = ''
+function renderNotes(): void {
+  const el = document.getElementById('notes')
+  if (!el) return
+  const key = JSON.stringify(notes)
+  if (key === notesKey && el.childElementCount) return
+  notesKey = key
+  if (!notes) {
+    el.innerHTML = `<div class="card head"><span class="t">Thanks for joining.</span>
+      <span class="hint">Recording stopped. Preparing your notes…</span></div>`
+    return
+  }
+  const n = notes
+  const mins = Math.max(1, Math.round(n.durationMs / 60_000))
+  const lost = n.lost.length
+    ? n.lost.map((l) => `<div class="quote"><span class="qmeta">${formatClock(l.t)} · you got lost here</span>${esc(l.sentence)}</div>` +
+        (l.reexplained ? `<span class="hint">The speaker re-explained:</span><span>${esc(l.reexplained)}</span>` : '') +
+        (l.check ? `<span class="hint">${l.check.clearer} of ${l.check.asked} said it was clearer after.${l.yourAnswer ? ` You said: ${l.yourAnswer === 'clearer' ? 'clearer' : 'still lost'}.` : ''}</span>` : '')).join('')
+    : '<span class="hint">You didn’t mark any moments.</span>'
+  const mine = n.questions.filter((q) => q.mine)
+  el.innerHTML = `
+    <div class="card head"><span class="t">${esc(n.title)}</span><span class="hint">Your notes · ${mins} min</span></div>
+    <div class="card"><h2 class="sh">Where you got lost</h2>${lost}</div>
+    ${n.liked.length ? `<div class="card"><h2 class="sh">Good points you marked</h2>${n.liked.map((l) => `<div class="quote"><span class="qmeta">${formatClock(l.t)}</span>${esc(l.sentence)}</div>`).join('')}</div>` : ''}
+    ${n.summary.length ? `<div class="card"><h2 class="sh">Summary</h2><ul class="points">${n.summary.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : ''}
+    ${mine.length ? `<div class="card"><h2 class="sh">Your questions</h2>${mine.map((q) => `<span>${esc(q.text)}</span><span class="hint">${q.status === 'answered' || q.status === 'answering' ? 'Answered live.' : q.status === 'seen' ? 'Seen by the speaker, not answered live.' : 'Not answered live.'}</span>`).join('')}</div>` : ''}
+    ${n.polls.map((p) => `<div class="card"><div class="head"><h2 class="sh">${esc(p.question)}</h2><span class="hint">Poll · ${votesText(p.total)}</span></div>${pollBars({ id: '', question: p.question, options: p.options, open: false, myVote: p.yourVote, votes: p.votes, total: p.total })}</div>`).join('')}
+    <div class="card"><span class="hint">${n.sentToTelegram ? 'A copy was sent to your Telegram chat with Attune.' : 'These notes stay here.'} The audio was never stored and the transcript has been deleted.</span></div>`
+}
 
 function renderTabs(): void {
   const open = questions.filter((q) => q.status !== 'answered').length
@@ -354,7 +431,7 @@ function statusLine(q: QuestionView): string {
   if (q.status === 'answering') return '<span class="badge now">Answering now</span>'
   if (q.status === 'answered') return '<span class="badge done">Answered</span>'
   if (!q.mine) return ''
-  return q.status === 'seen' ? '<span class="qstat">✓✓ Seen by the speaker</span>' : '<span class="qstat">✓ Sent · waiting for the speaker</span>'
+  return q.status === 'seen' ? `<span class="qstat seen">${ICON.seen}Seen by the speaker</span>` : `<span class="qstat">${ICON.check}Sent · waiting for the speaker</span>`
 }
 
 let qlistKey = ''
@@ -368,7 +445,7 @@ function renderQuestions(): void {
     ? questions.map((q) => `
       <div class="q ${q.status}">
         <button type="button" class="vote" data-upvote="${q.id}" aria-pressed="${q.voted}" ${q.mine || q.status === 'answered' ? 'disabled' : ''}
-          aria-label="Upvote: ${esc(q.text)}">▲<span>${q.votes}</span></button>
+          aria-label="Upvote: ${esc(q.text)}">${ICON.up}<span>${q.votes}</span></button>
         <div class="qtext"><span>${esc(q.text)}</span>${statusLine(q)}${q.mine ? '<span class="badge">Yours</span>' : ''}</div>
       </div>`).join('')
     : '<div class="card"><span class="hint">No questions yet. Ask one below: nobody sees who asked, not even the speaker.</span></div>'
@@ -377,9 +454,10 @@ function renderQuestions(): void {
 function pollBars(p: PollView): string {
   const total = p.total || 0
   const max = Math.max(...(p.votes ?? [0]))
+  const pcts = percents(p.votes ?? p.options.map(() => 0))
   return p.options.map((o, i) => {
     const n = p.votes?.[i] ?? 0
-    const pct = total ? Math.round((n / total) * 100) : 0
+    const pct = total ? pcts[i] : 0
     return `<div class="bar ${n === max ? '' : 'lo'}"><div class="row"><span>${esc(o)}${p.myVote === i ? ' <span class="hint">· your vote</span>' : ''}</span><b>${pct}%</b></div>
       <div class="track"><div class="fill" style="width:${pct}%"></div></div></div>`
   }).join('')
@@ -391,17 +469,17 @@ function renderPinned(): void {
   const el = document.getElementById('pinned')
   if (!el) return
   const answeringQ = questions.find((q) => q.status === 'answering')
-  const key = JSON.stringify([answeringQ?.id, answeringQ?.text, poll])
+  const key = JSON.stringify([answeringQ?.id, answeringQ?.text, poll, talk?.status])
   if (key === pinnedKey && el.childElementCount) return
   pinnedKey = key
   let h = ''
   if (answeringQ) h += `<div class="banner"><span class="badge now">Answering now</span><span>${esc(answeringQ.text)}</span></div>`
   if (poll?.open) {
-    h += `<div class="card"><span class="lbl">Poll · from the speaker</span><span class="t">${esc(poll.question)}</span>
-      <span class="hint">${poll.myVote === null ? 'Your vote is anonymous.' : 'You voted. Results show when the poll closes.'}</span>
+    h += `<div class="card"><div class="head"><span class="t">${esc(poll.question)}</span>
+      <span class="hint">Poll from the speaker · ${poll.myVote === null ? 'your vote is anonymous' : 'you voted; results show when it closes'}</span></div>
       <button type="button" class="primary" data-open-poll>${poll.myVote === null ? 'Vote' : 'Change vote'}</button></div>`
   } else if (poll) {
-    h += `<div class="card"><span class="lbl">Poll closed · ${poll.total ?? 0} votes</span><span class="t">${esc(poll.question)}</span>${pollBars(poll)}</div>`
+    h += `<div class="card"><div class="head"><span class="t">${esc(poll.question)}</span><span class="hint">Poll closed · ${votesText(poll.total ?? 0)}</span></div>${pollBars(poll)}</div>`
   }
   el.innerHTML = h
   el.style.display = h ? 'flex' : 'none'
@@ -415,11 +493,14 @@ function updateComposer(): void {
   const count = document.getElementById('askCount')
   if (!input || !btn || !count) return
   btn.disabled = asking || input.value.trim().length < 3 || questionsLeft === 0
+  // Out of questions: the field says so instead of inviting a fourth that would bounce.
+  input.disabled = questionsLeft === 0
+  input.placeholder = questionsLeft === 0 ? 'You can still upvote others' : 'Ask anonymously…'
   count.textContent = questionsLeft === 0 ? 'You’ve asked 3 questions in this talk.' : `${input.value.length} / ${QUESTION_MAX_CHARS} · ${questionsLeft} left`
 }
 
-function peopleHere(n: number): string {
-  return `${n} ${n === 1 ? 'person' : 'people'} here`
+function votesText(n: number): string {
+  return `${n} ${n === 1 ? 'vote' : 'votes'}`
 }
 
 function appendCaption(s: Sentence, follow = true): void {
@@ -466,7 +547,7 @@ function renderDock(view: ViewKey): void {
     if (dockKey !== 'ask') {
       dockKey = 'ask'
       dock.innerHTML = `<form class="composer" id="askForm"><input id="askIn" maxlength="${QUESTION_MAX_CHARS}" placeholder="Ask anonymously…" autocomplete="off" aria-label="Your question">
-        <button type="submit" id="askSend" aria-label="Send question" disabled>↑</button></form><div class="ccount" id="askCount"></div>`
+        <button type="submit" id="askSend" aria-label="Send question" disabled>${ICON.send}</button></form><div class="ccount" id="askCount"></div>`
     }
     updateComposer()
     return
@@ -493,11 +574,13 @@ function renderDock(view: ViewKey): void {
     const others = m && !m.pending ? m.others : 0
     const label = others === 0 ? 'Sent' : `Sent · ${others} ${others === 1 ? 'other' : 'others'} too`
     key = `sent:${label}`
-    html = `<div class="sent"><div class="state" role="status"><i aria-hidden="true">✓</i>${label}</div>
+    html = `<div class="sent"><div class="state" role="status">${ICON.check}${label}</div>
       <button type="button" class="undo" id="undo">Undo</button></div>`
   } else {
-    key = 'idle'
-    html = `<div class="rx"><button type="button" class="lost" id="lost">Didn’t get that <small>· anonymous</small></button>
+    const liked = likedAt !== null && Date.now() - likedAt < LIKED_STATE_MS
+    key = `idle:${liked}`
+    html = `<div class="rx"><button type="button" class="lost" id="lost">Didn’t get that<small>Anonymous</small></button>
+      <button type="button" class="likebtn" id="like" aria-pressed="${liked}" aria-label="${liked ? 'Sent: good point' : 'Good point'}">${liked ? ICON.check : ICON.thumb}<small>${liked ? 'Sent' : 'Good point'}</small></button>
       <button type="button" class="askbtn" data-tab="questions" aria-label="Ask a question">Ask</button></div>`
   }
   if (key === dockKey) return
@@ -510,6 +593,7 @@ function renderDock(view: ViewKey): void {
 function renderSheet(): void {
   const sheet = $('sheet')
   if (!ask && pollSheet && poll) return renderPollSheet(sheet, poll)
+  if (!ask && catchup) return renderCatchUpSheet(sheet, catchup)
   if (!ask) {
     sheet.hidden = true
     $('scrim').hidden = true
@@ -521,17 +605,17 @@ function renderSheet(): void {
   sheet.dataset.key = key
   let h = '<div class="grab" aria-hidden="true"></div>'
   if (!answered) {
-    h += `<span class="lbl">From the speaker · only to people who didn’t get it</span>
-      <span class="t" id="sheetTitle">Is that clearer now?</span>
-      ${ask.quote ? `<div class="quote"><span class="hint">You got lost at</span><br>${esc(ask.quote)}</div>` : ''}
+    h += `<div class="head"><h2 class="t" id="sheetTitle">Is that clearer now?</h2>
+      <span class="hint">From the speaker, only to the people who didn’t get it.</span></div>
+      ${ask.quote ? `<div class="quote"><span class="qmeta">You got lost at</span>${esc(ask.quote)}</div>` : ''}
       <div class="two"><button type="button" class="big yes" data-answer="clearer">Clearer</button>
       <button type="button" class="big" data-answer="still_lost">Still lost</button></div>
       <span class="hint">Anonymous. The speaker sees only the count.</span>`
   } else if (answered === 'clearer') {
-    h += `<span class="t" id="sheetTitle">Thanks. Glad it helped.</span><span class="hint">The speaker sees only the count.</span>
+    h += `<h2 class="t" id="sheetTitle">Thanks. Glad it helped.</h2><span class="hint">The speaker sees only the count.</span>
       <button type="button" class="primary" data-close>Done</button>`
   } else {
-    h += `<span class="t" id="sheetTitle">Thanks. The speaker can see some people are still lost.</span>
+    h += `<h2 class="t" id="sheetTitle">Thanks. The speaker can see some people are still lost.</h2>
       <span class="hint">Anonymous. The speaker sees only the count.</span>
       <button type="button" class="primary" data-close>Done</button>`
   }
@@ -541,19 +625,38 @@ function renderSheet(): void {
   sheet.querySelector('button')?.focus({ preventScroll: true })
 }
 
+function renderCatchUpSheet(sheet: HTMLElement, c: { lines: string[]; message?: string; loading: boolean }): void {
+  const key = `catchup:${JSON.stringify(c)}`
+  if (sheet.dataset.key === key) return
+  sheet.dataset.key = key
+  const body = c.loading
+    ? '<span class="hint">Reading the last 5 minutes…</span>'
+    : c.lines.length
+      ? `<ul class="points big">${c.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+      : `<span class="hint">${esc(c.message ?? 'Nothing to catch up on yet.')}</span>`
+  sheet.innerHTML = `<div class="grab" aria-hidden="true"></div><div class="head"><h2 class="t" id="sheetTitle">Here’s what you missed</h2>
+    <span class="hint">The last 5 minutes</span></div>${body}
+    <span class="hint">From the live transcript. Only you see this.</span><button type="button" class="primary" data-close>Done</button>`
+  sheet.hidden = false
+  $('scrim').hidden = false
+}
+
 function renderPollSheet(sheet: HTMLElement, p: PollView): void {
   const key = `poll:${JSON.stringify(p)}`
   if (sheet.dataset.key === key) return
   sheet.dataset.key = key
   let h = '<div class="grab" aria-hidden="true"></div>'
   if (p.open) {
-    h += `<span class="lbl">Poll · from the speaker</span><span class="t" id="sheetTitle">${esc(p.question)}</span>` +
+    h += `<div class="head"><h2 class="t" id="sheetTitle">${esc(p.question)}</h2><span class="hint">Poll from the speaker</span></div>` +
       p.options.map((o, i) => `<button type="button" class="opt" data-vote="${i}" aria-pressed="${p.myVote === i}"><i aria-hidden="true"></i>${esc(o)}</button>`).join('') +
       `<span class="hint">${p.myVote === null ? 'Tap an option to vote. Nobody sees what you picked.' : 'Thanks. Results show when the poll closes. You can still change your vote.'}</span>`
   } else {
-    h += `<span class="lbl">Poll closed · ${p.total ?? 0} votes</span><span class="t" id="sheetTitle">${esc(p.question)}</span>${pollBars(p)}`
+    h += `<div class="head"><h2 class="t" id="sheetTitle">${esc(p.question)}</h2><span class="hint">Poll closed · ${votesText(p.total ?? 0)}</span></div>${pollBars(p)}`
   }
-  h += '<button type="button" class="primary" data-close>Done</button>'
+  // Before a vote the options are the action; closing is the quiet way out.
+  h += p.open && p.myVote === null
+    ? '<button type="button" class="secondary" data-close>Not now</button>'
+    : '<button type="button" class="primary" data-close>Done</button>'
   const hadSheet = !sheet.hidden
   sheet.innerHTML = h
   sheet.hidden = false
@@ -575,7 +678,23 @@ function toast(msg: string): void {
 function join(): void {
   joined = true
   stored(`attune.joined.${talkId}`, '1')
-  tapFeel()
+  render()
+  if (inTelegram && wantNotes) {
+    // Telegram shows its own prompt; the answer decides whether notes also arrive as a message.
+    requestWriteAccess((allowed) => {
+      send({ type: 'notes_optin', on: allowed }, true)
+      if (!allowed) toast('No problem: your notes will still be here after the talk.')
+    })
+  }
+}
+
+/** "Good point": anonymous, linked on the server to what was just said. No undo; a repeat within 2 s counts once. */
+function markLike(): void {
+  if (likedAt !== null && Date.now() - likedAt < LIKED_STATE_MS) return
+  if (!send({ type: 'like' })) return
+  likedAt = Date.now()
+  clearTimeout(likeTimer)
+  likeTimer = setTimeout(render, LIKED_STATE_MS + 50)
   render()
 }
 
@@ -599,7 +718,6 @@ function markLost(sentenceId?: string): void {
     queuedTaps.push({ sentenceId, at })
     toast('Saved. It goes out as soon as you’re back online.')
   }
-  tapFeel()
   sentAt = Date.now()
   clearTimeout(sentTimer)
   sentTimer = setTimeout(render, SENT_STATE_MS + 50)
@@ -609,7 +727,8 @@ function markLost(sentenceId?: string): void {
 
 function closeSheet(): void {
   if (ask) ask = null
-  else pollSheet = false
+  else if (pollSheet && poll) pollSheet = false
+  else catchup = null
   render()
 }
 
@@ -625,6 +744,7 @@ document.addEventListener('click', (e) => {
   if (!el) return
   if (el.id === 'join') return join()
   if (el.id === 'lost') return markLost()
+  if (el.id === 'like') return markLike()
   if (el.id === 'undo') {
     if (send({ type: 'undo_lost' })) {
       sentAt = null
@@ -641,7 +761,6 @@ document.addEventListener('click', (e) => {
     const answer = el.dataset.answer as ClarityAnswer
     if (send({ type: 'clarity', checkId: ask.checkId, answer })) {
       answered = answer
-      doneFeel()
       const checkId = ask.checkId
       setTimeout(() => { if (ask?.checkId === checkId) closeSheet() }, 2500)
       render()
@@ -649,8 +768,21 @@ document.addEventListener('click', (e) => {
     return
   }
   if (el.dataset.tab) return switchTab(el.dataset.tab as 'live' | 'questions')
+  if (el.hasAttribute('data-notes')) {
+    wantNotes = !wantNotes
+    stored(`attune.notes.${talkId}`, wantNotes ? '1' : '0')
+    el.setAttribute('aria-checked', String(wantNotes))
+    return
+  }
+  if (el.hasAttribute('data-catchup')) {
+    if (send({ type: 'catchup' })) {
+      catchup = { lines: [], loading: true }
+      render()
+    }
+    return
+  }
   if (el.dataset.upvote) {
-    if (send({ type: 'upvote', qid: el.dataset.upvote })) tapFeel()
+    send({ type: 'upvote', qid: el.dataset.upvote })
     return
   }
   if (el.hasAttribute('data-open-poll')) {
@@ -662,7 +794,6 @@ document.addEventListener('click', (e) => {
     if (send({ type: 'vote', pollId: poll.id, option })) {
       const first = poll.myVote === null
       poll = { ...poll, myVote: option }
-      tapFeel()
       if (first) toast('Vote sent. Results show when the poll closes.')
       render()
     }
@@ -689,5 +820,10 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (ask || pollSheet)) closeSheet() })
 
-render()
-connect()
+if (noTalk) {
+  denied = NO_TALK
+  render()
+} else {
+  render()
+  connect()
+}

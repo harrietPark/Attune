@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import {
   LENS_BATCH_MS,
   LENS_JITTER_MS,
+  LIKE_WINDOW_MS,
   formatClock,
   parseClientMessage,
   type ClientMessage,
@@ -9,13 +10,19 @@ import {
   type Sentence,
   type ServerMessage,
   type SpeakerAction,
+  type Notes,
+  type Recap,
   type TalkState,
   type TrayItem,
 } from '@attune/protocol'
-import { classifyPoll, moderateQuestion, topicLabel, type AiConfig } from './ai/openai'
-import { PollDesk, type PollsState } from './engine/polls'
+import { catchUp, classifyPoll, moderateQuestion, summarizeTalk, topicLabel, type AiConfig } from './ai/openai'
+import { POLL_HINT, PollDesk, type PollsState } from './engine/polls'
+import { LikeBoard, type LikesState } from './engine/likes'
 import { QuestionBoard, checkQuestion, type QuestionsState } from './engine/questions'
 import { DEFAULT_CONFIG, UnderstandingEngine, type EngineState } from './engine/understanding'
+import { buildNotes, buildRecap, lostNotesFor } from './engine/wrapup'
+import { sendText } from './telegram/bot'
+import { notesMessage, recapMessage } from './telegram/messages'
 import type { Env } from './env'
 import { transcriptionHints } from './stt/hints'
 import { OpenAIRealtimeStt, type SttStatus } from './stt/openai-realtime'
@@ -28,7 +35,16 @@ interface Attachment {
   guest?: boolean
   /** Speaker whose glasses proved they belong to the talk's owner (or the talk has no owner). */
   ok?: boolean
+  /** Telegram user id, kept only so notes can be sent if this person opts in. Never sent to anyone. */
+  uid?: string
 }
+
+const NO_SUCH_TALK = 'This talk doesn’t exist. Check the link the speaker shared.'
+const CATCHUP_WINDOW_MS = 5 * 60_000
+const CATCHUP_GAP_MS = 20_000
+/** Lets the last sentence finish transcribing before the recap is built. */
+const WRAP_UP_DELAY_MS = 5000
+const MAX_MESSAGE_CHARS = 4000
 
 const LOG_AUDIO_EVERY = 20 // frames of 500 ms → one log line every 10 s of audio
 const MIN_TAP_GAP_MS = 1500
@@ -47,6 +63,9 @@ export class TalkRoom extends DurableObject<Env> {
   private engine!: UnderstandingEngine
   private questions!: QuestionBoard
   private polls!: PollDesk
+  private likes!: LikeBoard
+  /** The "Good point" count the lens has (null: not sent yet). */
+  private likesSent: number | null = null
   private stt: OpenAIRealtimeStt | null = null
   private sttStatus: SttStatus = 'off'
   private audioFrames = 0
@@ -57,6 +76,11 @@ export class TalkRoom extends DurableObject<Env> {
   private trayJson = ''
   private readonly mineJson = new Map<string, string>()
   private readonly lastTap = new Map<string, number>()
+  private readonly lastUpvote = new Map<string, number>()
+  private readonly lastCatchUp = new Map<string, number>()
+  /** Catch-me-up lines, shared by everyone who asks within the same minute. */
+  private catchUpCache: { minute: number; lines: string[] } | null = null
+  private wrapped = false
   /** Signals waiting for their topic label: span id → give up at (epoch ms). */
   private readonly awaitingTopic = new Map<string, number>()
   /** Telegram user id of the speaker who created the talk; null for open dev talks like "demo". */
@@ -80,8 +104,10 @@ export class TalkRoom extends DurableObject<Env> {
       this.ownerId = (await ctx.storage.get<string>('owner')) ?? null
       this.questions = new QuestionBoard(await ctx.storage.get<QuestionsState>('questions'))
       this.polls = new PollDesk(await ctx.storage.get<PollsState>('polls'))
-      // After a restart nothing is recording anymore.
-      if (this.talk.status === 'live') this.stopClock('paused')
+      this.likes = new LikeBoard(await ctx.storage.get<LikesState>('likes'))
+      this.wrapped = this.talk.status === 'ended' && !!(await ctx.storage.get('recap'))
+      // After a restart (e.g. a redeploy) a live talk stays live: the clock keeps running, and
+      // transcription restarts as soon as the glasses reconnect and send audio again.
     })
   }
 
@@ -99,7 +125,16 @@ export class TalkRoom extends DurableObject<Env> {
     const url = new URL(request.url)
     const role: Role = url.searchParams.get('role') === 'speaker' ? 'speaker' : 'attendee'
     if (!this.talk.id) {
-      this.talk.id = url.searchParams.get('talk') ?? 'demo'
+      const asked = url.searchParams.get('talk') ?? 'demo'
+      if (asked !== 'demo') {
+        // Never created by the bot: a typo or a made-up link. Say so once and keep nothing.
+        const [client, server] = Object.values(new WebSocketPair())
+        server.accept()
+        server.send(JSON.stringify({ type: 'error', message: NO_SUCH_TALK } satisfies ServerMessage))
+        server.close(4004, 'no such talk')
+        return new Response(null, { status: 101, webSocket: client })
+      }
+      this.talk.id = asked
       await this.save()
     }
     const pair = new WebSocketPair()
@@ -112,6 +147,7 @@ export class TalkRoom extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const att = ws.deserializeAttachment() as Attachment
+    if (typeof message === 'string' && message.length > MAX_MESSAGE_CHARS) return this.send(ws, { type: 'error', message: 'Message too long' })
     if (typeof message !== 'string') {
       if (att.role === 'speaker' && att.ok) this.onAudio(new Uint8Array(message))
       return
@@ -136,6 +172,7 @@ export class TalkRoom extends DurableObject<Env> {
 
   /** Batch tick: link late taps, retire quiet spans, send the lens its tray, save the engine. */
   async alarm(): Promise<void> {
+    if (this.talk.status === 'ended' && !(await this.ctx.storage.get('recap'))) await this.wrapUp()
     const now = Date.now()
     if (this.engine.tick(now)) this.engineDirty = true
     if (this.polls.expire(now)) {
@@ -144,12 +181,14 @@ export class TalkRoom extends DurableObject<Env> {
     }
     this.evaluate(now)
     this.pushTray()
+    this.pushLikes(now)
     this.pushMine()
     if (this.engineDirty) {
       this.engineDirty = false
       await this.ctx.storage.put('engine', this.engine.toJSON())
     }
-    if (this.engine.hasOpenWork() || this.polls.hasOpenWork()) await this.scheduleTick()
+    // Keep ticking while "Good point" taps are in the window, so the lens count goes back down.
+    if (this.engine.hasOpenWork() || this.polls.hasOpenWork() || this.likes.recent(now) > 0) await this.scheduleTick()
   }
 
   // ---- hello -------------------------------------------------------------------
@@ -163,6 +202,12 @@ export class TalkRoom extends DurableObject<Env> {
         ws.close(4003, 'not the speaker')
         return
       }
+    } else if (this.env.DEV_RESET !== '1') {
+      // An open talk (the "demo" one) has no speaker outside local development: anyone could
+      // otherwise stream audio into it and run up the transcription bill.
+      this.send(ws, { type: 'error', message: 'This talk has no speaker. Create one with /new in Telegram.' })
+      ws.close(4003, 'not the speaker')
+      return
     }
     ws.serializeAttachment({ role: 'speaker', ok: true } satisfies Attachment)
     this.send(ws, { type: 'talk', talk: this.talk })
@@ -171,6 +216,15 @@ export class TalkRoom extends DurableObject<Env> {
     const check = this.engine.openCheck()
     this.send(ws, { type: 'check', check: check ? this.engine.checkState(check) : null })
     this.send(ws, { type: 'poll_live', poll: this.polls.running ? this.polls.state() : null, listening: this.polls.listening(Date.now()) })
+    this.send(ws, { type: 'likes', recent: this.likes.recent(Date.now()) })
+    if (this.talk.status === 'ended') {
+      const recap = await this.ctx.storage.get<Recap>('recap')
+      if (recap) this.send(ws, { type: 'recap', recap })
+    }
+    if (this.talk.status === 'live' && !this.stt) {
+      this.log('speaker back while live: restarting transcription')
+      this.startStt(this.recordedMs())
+    }
   }
 
   private async helloAttendee(ws: WebSocket, msg: Extract<ClientMessage, { type: 'hello' }>): Promise<void> {
@@ -180,9 +234,13 @@ export class TalkRoom extends DurableObject<Env> {
       ws.close(4001, 'unauthorized')
       return
     }
-    ws.serializeAttachment({ role: 'attendee', key: who.key, guest: who.guest } satisfies Attachment)
+    ws.serializeAttachment({ role: 'attendee', key: who.key, guest: who.guest, ...(who.uid ? { uid: who.uid } : {}) } satisfies Attachment)
     this.send(ws, { type: 'welcome', anonymous: true, guest: who.guest })
     this.send(ws, { type: 'talk', talk: this.talk })
+    if (this.talk.status === 'ended') {
+      const notes = await this.notesFor(who.key)
+      if (notes) this.send(ws, { type: 'notes', notes })
+    }
     for (const s of this.engine.sentences.slice(-CAPTIONS_ON_JOIN)) this.send(ws, { type: 'caption', sentence: s })
     this.send(ws, { type: 'me', marks: this.engine.myMarks(who.key) })
     const check = this.engine.openCheck()
@@ -193,11 +251,11 @@ export class TalkRoom extends DurableObject<Env> {
     await this.refreshPeople()
   }
 
-  private async identify(msg: Extract<ClientMessage, { type: 'hello' }>): Promise<{ key: string; guest: boolean } | null> {
+  private async identify(msg: Extract<ClientMessage, { type: 'hello' }>): Promise<{ key: string; guest: boolean; uid?: string } | null> {
     const secret = this.env.PAIRING_SECRET || 'attune-local'
     if (msg.initData && this.env.TELEGRAM_BOT_TOKEN) {
       const user = await verifyInitData(msg.initData, this.env.TELEGRAM_BOT_TOKEN)
-      if (user) return { key: await attendeeKey(this.talk.id, user.id, secret), guest: false }
+      if (user) return { key: await attendeeKey(this.talk.id, user.id, secret), guest: false, uid: user.id }
       this.log('attendee initData rejected')
     }
     if (this.env.ALLOW_GUESTS === '1' && msg.guestId && GUEST_ID.test(msg.guestId)) {
@@ -218,7 +276,7 @@ export class TalkRoom extends DurableObject<Env> {
           this.polls.open(msg.id)
           return this.savePolls()
         }
-        this.engine.openItem(msg.id, this.recordedMs())
+        this.engine.openItem(msg.id, this.tapTime())
         this.engineDirty = true
         return
       case 'question_seen':
@@ -269,7 +327,7 @@ export class TalkRoom extends DurableObject<Env> {
         }
         return
       case 'send_check': {
-        const check = this.engine.startCheck(msg.spanId, this.recordedMs(), now)
+        const check = this.engine.startCheck(msg.spanId, this.tapTime(), now)
         if (!check) return this.broadcast({ type: 'error', message: 'That signal is gone' }, 'speaker')
         this.engineDirty = true
         const ask = this.askClarity(check.spanId, check.id)
@@ -313,16 +371,25 @@ export class TalkRoom extends DurableObject<Env> {
       this.stopClock('paused')
       this.stopStt()
     } else if (action === 'end_talk' && (status === 'live' || status === 'paused')) {
+      // Whatever is still open ends with the talk, so it is in the recap and nobody is left on a question.
+      if (this.engine.openCheck()) await this.onSpeaker({ type: 'close_check' })
+      if (this.polls.running) await this.onSpeaker({ type: 'poll_close' })
       this.stopClock('ended')
       this.stopStt()
       if (this.ownerId) this.ctx.waitUntil(this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('main')).endTalk(this.talk.id))
+      // The recap is built by the next alarm, once the last sentence has been transcribed.
+      await this.ctx.storage.setAlarm(Date.now() + WRAP_UP_DELAY_MS)
     } else if (action === 'reset_talk' && this.env.DEV_RESET === '1') {
       this.stopStt()
       Object.assign(this.talk, { status: 'ready', startedAt: null, elapsedBeforeMs: 0, liveSince: null })
       this.engine.reset()
+      this.wrapped = false
+      await this.ctx.storage.delete(['recap', 'lostByKey', 'likedByKey', 'notesSent'])
       this.questions.reset()
       this.polls.reset()
-      await this.ctx.storage.put({ questions: this.questions.toJSON(), polls: this.polls.toJSON() })
+      this.likes.reset()
+      this.likesSent = null
+      await this.ctx.storage.put({ questions: this.questions.toJSON(), polls: this.polls.toJSON(), likes: this.likes.toJSON() })
       this.pushQuestions()
       this.sendToAttendees({ type: 'poll', poll: null })
       this.broadcast({ type: 'poll_live', poll: null, listening: false }, 'speaker')
@@ -361,6 +428,19 @@ export class TalkRoom extends DurableObject<Env> {
         this.log(`[lost] ${key.slice(0, 4)}… at ${formatClock(m.t)}${age ? ` (sent ${Math.round(age / 1000)} s late)` : ''}${msg.sentenceId ? ' on a caption line' : ''}${m.spanId ? ` → ${m.spanId}` : ' (waiting for captions)'}`)
         return this.afterTap(key, now)
       }
+      case 'like': {
+        if (this.talk.status !== 'live' && this.talk.status !== 'paused') {
+          return this.send(ws, { type: 'error', message: this.talk.status === 'ready' ? 'The talk hasn’t started yet.' : 'The talk has ended.' })
+        }
+        const age = Math.min(60_000, Math.max(0, Number(msg.ageMs) || 0))
+        if (this.likes.add(key, Math.max(0, this.tapTime() - age), now - age)) {
+          this.log(`[like] ${key.slice(0, 4)}… at ${formatClock(this.tapTime() - age)}`)
+          await this.ctx.storage.put('likes', this.likes.toJSON())
+          await this.scheduleTick()
+        }
+        // Always confirm, so the phone knows the tap arrived (a second tap within the gap counts once).
+        return this.send(ws, { type: 'liked' })
+      }
       case 'undo_lost':
         if (this.engine.undo(key)) {
           this.log(`[lost] ${key.slice(0, 4)}… took it back`)
@@ -376,9 +456,22 @@ export class TalkRoom extends DurableObject<Env> {
       case 'ask':
         return this.onAsk(ws, key, String(msg.text ?? ''))
       case 'upvote':
+        if (now - (this.lastUpvote.get(key) ?? 0) < 400) return
+        this.lastUpvote.set(key, now)
         if (this.questions.upvote(key, msg.qid)) await this.questionsChanged(false)
         return
+      case 'notes_optin': {
+        const uid = (ws.deserializeAttachment() as Attachment).uid
+        // After the end nothing is sent any more, so there is no reason to keep a Telegram id.
+        if (!uid || this.talk.status === 'ended') return
+        if (msg.on) await this.ctx.storage.put(`dm:${key}`, uid)
+        else await this.ctx.storage.delete(`dm:${key}`)
+        return
+      }
+      case 'catchup':
+        return this.onCatchUp(ws, key, now)
       case 'vote':
+        // No rate limit: each person has one vote that a new tap replaces, and the phone already shows it.
         if (this.polls.vote(key, msg.pollId, msg.option)) {
           await this.savePolls()
           this.sendToAttendees({ type: 'poll', poll: this.polls.viewFor(key) }, (k) => k === key)
@@ -388,6 +481,79 @@ export class TalkRoom extends DurableObject<Env> {
       default:
         return
     }
+  }
+
+  // ---- catch me up -----------------------------------------------------------------
+
+  private async onCatchUp(ws: WebSocket, key: string, now: number): Promise<void> {
+    if (now - (this.lastCatchUp.get(key) ?? 0) < CATCHUP_GAP_MS) return this.send(ws, { type: 'catchup', lines: this.catchUpCache?.lines ?? [], message: 'Just a moment, try again shortly.' })
+    this.lastCatchUp.set(key, now)
+    const minute = Math.floor(now / 60_000)
+    if (this.catchUpCache?.minute !== minute) {
+      const since = this.recordedMs() - CATCHUP_WINDOW_MS
+      const recent = this.engine.sentences.filter((s) => s.t1 >= since).map((s) => s.text)
+      if (recent.length < 2) return this.send(ws, { type: 'catchup', lines: [], message: 'Nothing to catch up on yet. Try again in a minute.' })
+      const lines = await catchUp(this.ai(), recent)
+      if (!lines.length) return this.send(ws, { type: 'catchup', lines: [], message: 'Not available right now.' })
+      this.catchUpCache = { minute, lines }
+    }
+    this.send(ws, { type: 'catchup', lines: this.catchUpCache!.lines })
+  }
+
+  // ---- end of talk --------------------------------------------------------------------
+
+  /**
+   * Builds the speaker's recap and each person's notes, then deletes the transcript. The transcript
+   * stays in memory only for the AI summary; afterwards only the sentences people marked remain, in their notes.
+   */
+  private async wrapUp(): Promise<void> {
+    if (this.talk.status !== 'ended' || (await this.ctx.storage.get('recap'))) return
+    const engine = this.engine.toJSON()
+    const recap = buildRecap({
+      title: this.talk.title, durationMs: this.talk.elapsedBeforeMs, peak: this.talk.peak ?? this.talk.people,
+      engine, questions: this.questions, polls: this.polls, likes: this.likes,
+    })
+    const keys = new Set(engine.marks.map((m) => m.key))
+    const lostByKey = Object.fromEntries([...keys].map((k) => [k, lostNotesFor(engine, k)]))
+    const likedByKey = Object.fromEntries(this.likes.keys().map((k) => [k, this.likes.mine(k, engine.sentences)]))
+    const transcript = engine.sentences.map((s) => s.text)
+    this.wrapped = true
+    this.engine.reset()
+    // Taps only kept who and when; with the sentences gone, they go too.
+    this.likes.reset()
+    await this.ctx.storage.put({ recap, lostByKey, likedByKey, engine: this.engine.toJSON(), likes: this.likes.toJSON() })
+    this.log(`[end] transcript deleted (${transcript.length} sentences); recap: ${recap.lost.length} lost moments, ${recap.questions.length} questions, ${recap.polls.length} polls`)
+    this.broadcast({ type: 'recap', recap }, 'speaker')
+
+    recap.summary = await summarizeTalk(this.ai(), recap.title, transcript)
+    await this.ctx.storage.put('recap', recap)
+    this.broadcast({ type: 'recap', recap }, 'speaker')
+    if (this.ownerId) this.log(`[end] recap to the speaker: ${(await sendText(this.env, this.ownerId, recapMessage(recap))) ? 'sent' : 'not delivered'}`)
+
+    const optedIn = await this.ctx.storage.list<string>({ prefix: 'dm:' })
+    const sent: string[] = []
+    for (const [k, uid] of optedIn) {
+      const key = k.slice(3)
+      if (await sendText(this.env, uid, notesMessage(buildNotes(recap, lostByKey[key] ?? [], likedByKey[key] ?? [], key, this.questions, this.polls, true)))) sent.push(key)
+    }
+    // Telegram ids were kept only for this; they go now.
+    await this.ctx.storage.put('notesSent', sent)
+    if (optedIn.size) await this.ctx.storage.delete([...optedIn.keys()])
+    this.log(`[end] notes by message: ${sent.length} of ${optedIn.size} opted in`)
+    for (const { ws, key } of this.attendeeSockets()) {
+      this.send(ws, { type: 'notes', notes: buildNotes(recap, lostByKey[key] ?? [], likedByKey[key] ?? [], key, this.questions, this.polls, sent.includes(key)) })
+    }
+  }
+
+  private async notesFor(key: string): Promise<Notes | null> {
+    const [recap, lostByKey, likedByKey, sent] = await Promise.all([
+      this.ctx.storage.get<Recap>('recap'),
+      this.ctx.storage.get<Record<string, Notes['lost']>>('lostByKey'),
+      this.ctx.storage.get<Record<string, Notes['liked']>>('likedByKey'),
+      this.ctx.storage.get<string[]>('notesSent'),
+    ])
+    if (!recap) return null
+    return buildNotes(recap, lostByKey?.[key] ?? [], likedByKey?.[key] ?? [], key, this.questions, this.polls, (sent ?? []).includes(key))
   }
 
   // ---- questions ------------------------------------------------------------------
@@ -425,10 +591,16 @@ export class TalkRoom extends DurableObject<Env> {
 
   /** A finalized sentence that sounds like a question to the room becomes a poll suggestion. */
   private detectPoll(s: Sentence, now: number): void {
-    if (!this.polls.wantsCheck(s.text, now)) return
-    const before = this.engine.sentences.slice(-4, -1).map((x) => x.text)
+    const sents = this.engine.sentences
+    const prev = sents.length >= 2 && sents[sents.length - 1].id === s.id ? sents[sents.length - 2] : undefined
+    // A question is often split across two captions ("Which do you prefer?" | "Monthly or yearly
+    // billing."): read the two together, so options said right after the question replace a guess.
+    const followUp = !!prev && !this.polls.running && POLL_HINT.test(prev.text) && s.t0 - prev.t1 < 5000
+    if (!followUp && !this.polls.wantsCheck(s.text, now)) return
+    const text = followUp ? `${prev!.text} ${s.text}` : s.text
+    const before = sents.slice(followUp ? -5 : -4, followUp ? -2 : -1).map((x) => x.text)
     this.ctx.waitUntil(
-      classifyPoll(this.ai(), s.text, before).then(async (guess) => {
+      classifyPoll(this.ai(), text, before).then(async (guess) => {
         if (guess?.kind !== 'poll') return
         const sug = this.polls.suggest(guess.question, guess.options, Date.now())
         if (!sug) return
@@ -484,10 +656,13 @@ export class TalkRoom extends DurableObject<Env> {
       this.ctx.waitUntil(
         topicLabel(this.ai(), quote?.text ?? '', before).then((topic) => {
           this.awaitingTopic.delete(spanId)
-          if (!topic) return
-          this.engine.setTopic(spanId, topic)
-          this.engineDirty = true
-          this.log(`[signal] ${spanId} topic: ${topic}`)
+          if (topic) {
+            this.engine.setTopic(spanId, topic)
+            this.engineDirty = true
+            this.log(`[signal] ${spanId} topic: ${topic}`)
+          }
+          // A new signal is the one thing worth not batching: show it as soon as it has its name.
+          this.pushTray()
         }),
       )
     }
@@ -497,6 +672,14 @@ export class TalkRoom extends DurableObject<Env> {
     const at = await this.ctx.storage.getAlarm()
     if (at !== null && at > Date.now()) return
     await this.ctx.storage.setAlarm(Date.now() + LENS_BATCH_MS + Math.floor(Math.random() * LENS_JITTER_MS))
+  }
+
+  /** Sends the lens the "Good point" count of the last minute when it changed (batched with the tray). */
+  private pushLikes(now = Date.now()): void {
+    const recent = this.talk.status === 'live' || this.talk.status === 'paused' ? this.likes.recent(now, LIKE_WINDOW_MS) : 0
+    if (recent === this.likesSent) return
+    this.likesSent = recent
+    this.broadcast({ type: 'likes', recent }, 'speaker')
   }
 
   /** Sends the tray to the lens when it changed. `force` skips the batch for the speaker's own actions. */
@@ -565,7 +748,7 @@ export class TalkRoom extends DurableObject<Env> {
 
   // ---- audio and transcription ----------------------------------------------
 
-  private startStt(): void {
+  private startStt(offsetMs = this.talk.elapsedBeforeMs): void {
     if (!this.env.OPENAI_API_KEY) {
       this.setSttStatus('no_key', 'Add OPENAI_API_KEY to apps/server/.dev.vars (see docs/KEYS.md)')
       return
@@ -576,7 +759,7 @@ export class TalkRoom extends DurableObject<Env> {
         model: this.env.STT_MODEL,
         delay: this.env.STT_DELAY,
         language: this.env.STT_LANGUAGE,
-        offsetMs: this.talk.elapsedBeforeMs,
+        offsetMs,
         ...transcriptionHints(this.talk.title),
         log: (m) => this.log(m),
       },
@@ -587,12 +770,13 @@ export class TalkRoom extends DurableObject<Env> {
       },
     )
     this.stt = stt
-    this.audioBaseMs = this.talk.elapsedBeforeMs
+    this.audioBaseMs = offsetMs
     this.audioBytes = 0
     void stt.connect()
   }
 
   private onSentence(s: Sentence): void {
+    if (this.wrapped) return // a late sentence after the recap: the transcript is already gone
     const now = Date.now()
     this.log(`[caption ${formatClock(s.t0)}–${formatClock(s.t1)}] ${s.text}`)
     this.sendToAttendees({ type: 'caption', sentence: s })
@@ -609,6 +793,12 @@ export class TalkRoom extends DurableObject<Env> {
 
   private onAudio(bytes: Uint8Array): void {
     if (this.talk.status !== 'live') return
+    if (!this.stt && this.sttStatus !== 'no_key') {
+      // The talk was live when this Durable Object restarted (a redeploy keeps the sockets open but
+      // not the upstream transcription): start it again on the first audio that arrives.
+      this.log('audio while live without transcription: restarting it')
+      this.startStt(this.recordedMs())
+    }
     this.audioFrames++
     this.audioBytes += bytes.byteLength
     if (this.audioFrames % LOG_AUDIO_EVERY === 1) {
@@ -644,6 +834,7 @@ export class TalkRoom extends DurableObject<Env> {
     const people = this.people(closing)
     if (people === this.talk.people) return
     this.talk.people = people
+    this.talk.peak = Math.max(this.talk.peak ?? 0, people)
     await this.save()
     this.broadcast({ type: 'talk', talk: this.talk })
   }

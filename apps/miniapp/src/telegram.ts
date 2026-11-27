@@ -12,11 +12,8 @@ interface TgWebApp {
   disableVerticalSwipes?(): void
   setHeaderColor?(color: string): void
   setBackgroundColor?(color: string): void
-  HapticFeedback?: {
-    impactOccurred(style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'): void
-    notificationOccurred(type: 'error' | 'success' | 'warning'): void
-  }
   onEvent?(event: string, cb: () => void): void
+  requestWriteAccess?(cb?: (allowed: boolean) => void): void
   MainButton?: {
     setParams(p: { text?: string; is_visible?: boolean; is_active?: boolean }): void
     onClick(cb: () => void): void
@@ -44,6 +41,12 @@ export function initTelegram(): void {
 
 export const initData = (): string => app?.initData ?? ''
 
+/** Asks Telegram to let the bot message this person (Bot API 6.9+). Calls back with the answer. */
+export function requestWriteAccess(cb: (allowed: boolean) => void): void {
+  if (!inTelegram || !app?.isVersionAtLeast('6.9') || !app.requestWriteAccess) return cb(false)
+  app.requestWriteAccess((allowed) => cb(!!allowed))
+}
+
 /** Telegram tells the Mini App when it comes back from minimized / background (Bot API 8.0+). */
 export function onActivated(cb: () => void): void {
   if (app?.isVersionAtLeast('8.0')) app.onEvent?.('activated', cb)
@@ -52,11 +55,6 @@ export function onActivated(cb: () => void): void {
 export function startParam(): string | null {
   return app?.initDataUnsafe?.start_param ?? null
 }
-
-const haptics = () => (app?.isVersionAtLeast('6.1') ? app.HapticFeedback : undefined)
-export const tapFeel = (): void => haptics()?.impactOccurred('light')
-export const attentionFeel = (): void => haptics()?.notificationOccurred('warning')
-export const doneFeel = (): void => haptics()?.notificationOccurred('success')
 
 /** Telegram's own bottom button when available; returns false in a plain browser. */
 export function mainButton(text: string, onClick: () => void): (() => void) | false {

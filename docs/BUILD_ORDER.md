@@ -86,23 +86,57 @@ Deadline **Nov 29, 19:59 UTC**. Target: submitted by **Nov 29, 12:00 UTC** to le
 | "price and at scales" for "pricing that scales" | No context for the transcription model | Talk title sent as `prompt` + `keywords` (gpt-live-transcribe) | e2e check: first caption has the title, 2 runs out of 2 |
 | `mic off (failed)` in the glasses log | The simulator answers `audioControl(false)` with false | Retry once with the source; then verify no audio arrives for 3 s and log that | Simulator: "mic is silent" after pause |
 
+### Fixed after a real-voice test in the simulator (Nov 27)
+
+Speech played aloud through the laptop speakers into the simulator's microphone (the real audio path, not injected audio), with background sound in the room, one attendee in the browser and 20 scripted.
+
+| Problem seen | Cause | Fix | Checked by |
+|---|---|---|---|
+| Captions never ended: one growing grey line | Soft speech on a distant mic (RMS 100–600) was under the fixed speech threshold (350), so no sentence was ever committed | Threshold follows the room (quietest block of the last 5 s, ×3 to start a sentence, ×2.4 to keep it); a commit at least every 15 s; a cut where the live transcript ends a sentence and the sound really dropped | Replayed the recorded room audio through the segmenter, then live: 4 of 4 sentences split right |
+| The lens signal came ~16 s after the taps | A new signal waited for the next batch after its AI topic arrived | Push the tray as soon as the topic is in | Live: 6 s from taps to `? 6` |
+| Poll results added up to 101% | Each percentage rounded on its own | Largest-remainder percentages (lens, Mini App, Telegram) | Unit test |
+| The join card showed 20 people while the header said 21 | The card was drawn once and repeated the header | Card removed; the header's live count is the one place | Browser |
+| Re-explanation in the notes ran sentences together | Transcript lines joined without punctuation | Full stop where the transcript left none | Unit test |
+| *Catch me up* button floated over the captions | Sticky chip without a background | Full-width strip with the page background | Browser |
+| Ending the talk with a check or poll still open left them out of the recap, and attendees' question sheet stayed open | *End the talk* did not close them | Close the open check and poll first | Script: ended with both open → both in recap and notes, 4 of 4 phones closed the sheet |
+| A late notes opt-in kept a Telegram id after the talk | Opt-in accepted after the end | Ignored once the talk has ended | Script |
+| The last sentence could miss the recap | Wrap-up (3 s) ran before transcription closed (4 s) | Wrap-up after 5 s | e2e |
+| Long recaps could be rejected by Telegram | Cut at 3,900 characters, possibly inside an HTML tag | Cut at a line break | Unit test |
+| Packaged app loaded its script from `/assets/…` | Vite's default absolute base | `base: './'` | Production build in the simulator: pairing → loop → recap |
+
+### Fixed in the second test round (Nov 27)
+
+| Problem seen | Cause | Fix | Checked by |
+|---|---|---|---|
+| A question split over two captions ("Which do you prefer?" · "Monthly or yearly billing.") became a Yes/No poll, or borrowed an earlier poll's options | The AI saw only the first caption | The next caption is read together with the question; the prompt forbids Yes/No for which/what questions; an identical suggestion keeps its card | Simulator, continuous audio: options from the second caption replaced the guess |
+| After a long pause, new confusion joined an old signal (lens: old topic and quote, 15 people) | Spans merged on neighbouring sentences regardless of time | Neighbours count only within the 20 s link window | Unit test; live: two separate `? 5` signals |
+| A sentence cut in half after a long silence | The 15 s safety commit fired mid-sentence | The safety commit waits while a sentence is in progress | Unit test |
+| A mistyped or made-up talk link opened a phantom "Demo talk" (and created a room for any id) | Rooms accepted any id | Only talks created by the bot (and the local `demo`) open; others get *This talk doesn't exist* | Probe: close 4004; browser view |
+| On the deployed server anyone could be the speaker of the open `demo` talk and stream audio (transcription cost) | Ownerless talks accepted any speaker | Only in local development | Probe: close 4003 |
+| The bot's *Try the demo talk* and the bare Mini App led to a room that never starts | Demo talk has no speaker outside dev | Button removed; the Mini App without a talk says *Open a talk to join* | Browser |
+| After 3 questions the field still invited a fourth | Only the send button was disabled | Field disabled with a hint to upvote instead | Browser |
+| The video showed *vibrates* on every tap | Light tap haptics were shown like the attention buzz | Only Telegram's warning haptic (a check or poll arriving) shows *buzz* | Stage |
+
 ## Phase 4 · Ending the talk and polish (Nov 28 evening)
 
-- [ ] **16. End of talk** · all
+- [x] **16. End of talk** · all
   Menu → *End the talk*: mic off, recap on the lens and in the speaker's bot chat; personal notes in the Mini App and by message if allowed (`requestWriteAccess`); transcript deleted.
   *Done when:* an attendee gets notes with "where you got lost" and the re-explanation.
-- [ ] **17. Catch me up** (P1) · miniapp + server
+  *Status:* done. 3 s after *End the talk* (an alarm, so the last sentence is in) the server builds the recap and every person's lost moments, then deletes the transcript; the AI summary uses it only in memory. Lens: recap screen. Bot chat: recap for the speaker. Mini App: *Your notes* (lost moments with the re-explanation measured on the audio timeline, summary, your questions, polls). Notes by Telegram message for people who switched on *Send me my notes* and allowed it in Telegram's prompt; their Telegram ids are deleted after sending.
+- [x] **17. Catch me up** (P1) · miniapp + server
   *Done when:* three lines on the last 5 minutes, only for the requester.
-- [ ] **18. Hardening** · all
+  *Status:* done; cached per minute, one request per 20 s per person; the chip stays at the top of the Live tab.
+- [x] **18. Hardening** · all
   Reconnect with snapshot, lifecycle events, rate limits, empty and error states, CORS, free-quota check (requests per talk-hour).
   *Done when:* redeploying the Worker or dropping Wi-Fi for 10 s recovers without a reload.
+  *Status:* done. Redeploy during live speech: captions kept coming with no gap (sockets survive; a restarted talk stays live and transcription restarts on the next audio). Dead sockets: phones and glasses ping (auto-answered without waking the talk) and replace a socket that stops answering; phone taps are confirmed or resent. Rate limits on taps, upvotes, votes, catch-up, message size; 3 questions per person.
 
 ## Phase 5 · Ship (Nov 29)
 
-- [ ] **19. Rehearsal and demo video** · –
-  A short real talk with friends; tune link window and threshold; record the video (≤ 3 min, simulator or G2), speaker lens and attendee phone side by side.
-- [ ] **20. Submission** · –
-  See the checklist below; submit on the DoraHacks page with **Submit Build**.
+- [ ] **19. Rehearsal and demo video** · in progress
+  Storyboard and voice-over script: [DEMO_VIDEO.md](DEMO_VIDEO.md). `npm run demo:record` plays the whole talk against the dev server and films the lens (simulator) next to two attendee phones (real Mini App) into a 1920×1080 MP4 with step captions and chapter times. Left: phone shots in real Telegram, voice-over, edit, upload.
+- [ ] **20. Submission** · drafts ready
+  Form answers, short description and feature requests: [SUBMISSION.md](SUBMISSION.md). Left: make the repo public, add the video link, submit on the DoraHacks page with **Submit Build**.
 
 ## Submission checklist (from the official page)
 

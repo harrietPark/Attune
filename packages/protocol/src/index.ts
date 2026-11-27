@@ -22,9 +22,11 @@ export const REACTION_MS = 2_500
 export const LINK_WAIT_MS = 6_000
 /** A confusion signal leaves the tray when nobody adds a mark for this long. */
 export const STALE_AFTER_MS = 120_000
-/** A span becomes a signal on the lens at max(MIN_SIGNAL, ceil(SIGNAL_RATIO × people)) people. */
-export const MIN_SIGNAL = 3
-export const SIGNAL_RATIO = 0.15
+/** A span shows on the lens from the first tap. It stays a small count in the corner until the speaker taps. */
+export const MIN_SIGNAL = 1
+/** "Good point" taps: the lens shows how many came in over this window. One per person every MIN_LIKE_GAP_MS. */
+export const LIKE_WINDOW_MS = 60_000
+export const MIN_LIKE_GAP_MS = 2_000
 /** Lens counts are batched (plus jitter) so the speaker cannot match a count change to one person. */
 export const LENS_BATCH_MS = 5_000
 export const LENS_JITTER_MS = 3_000
@@ -41,8 +43,8 @@ export const POLL_SUGGESTION_MS = 20_000
 export const POLL_REDO_MS = 15_000
 export const POLL_MAX_OPTIONS = 4
 
-export function signalThreshold(people: number): number {
-  return Math.max(MIN_SIGNAL, Math.ceil(SIGNAL_RATIO * people))
+export function signalThreshold(_people: number): number {
+  return MIN_SIGNAL
 }
 
 // ---- talk state ------------------------------------------------------------
@@ -62,6 +64,8 @@ export interface TalkState {
   liveSince: number | null
   /** Attendees connected right now (verified, one per person). */
   people: number
+  /** Most attendees at once during the talk. */
+  peak?: number
 }
 
 export interface Sentence {
@@ -160,6 +164,51 @@ export interface PollView {
   total: number | null
 }
 
+// ---- end of talk ------------------------------------------------------------
+
+export interface CheckResult {
+  asked: number
+  clearer: number
+  stillLost: number
+}
+
+/** The speaker's recap: on the lens right away, then in the bot chat with the AI summary. */
+export interface Recap {
+  title: string
+  durationMs: number
+  peak: number
+  /** Up to 3 short lines; empty until the AI summary is ready (or when it is unavailable). */
+  summary: string[]
+  lost: { topic: string; quote: string; count: number; check: CheckResult | null }[]
+  questions: { text: string; votes: number; status: QuestionStatus }[]
+  polls: { question: string; options: string[]; votes: number[]; total: number }[]
+  /** "Good point" taps: how many in all, and the sentences that got the most (up to 3). */
+  likes: number
+  liked: { t: number; quote: string; count: number }[]
+}
+
+/** One attendee's notes: what everyone gets, plus where this person got lost. */
+export interface Notes {
+  title: string
+  durationMs: number
+  summary: string[]
+  lost: {
+    /** Talk time of the sentence. */
+    t: number
+    sentence: string
+    /** What the speaker said when re-explaining, if they did. */
+    reexplained: string | null
+    check: CheckResult | null
+    yourAnswer: ClarityAnswer | null
+  }[]
+  questions: { text: string; votes: number; status: QuestionStatus; mine: boolean }[]
+  polls: { question: string; options: string[]; votes: number[]; total: number; yourVote: number | null }[]
+  /** Sentences this person tapped "Good point" on. */
+  liked: { t: number; sentence: string }[]
+  /** A copy went to the person's Telegram chat with the bot. */
+  sentToTelegram: boolean
+}
+
 export interface MyMark {
   id: string
   /** Waiting for transcription to catch up. */
@@ -198,8 +247,14 @@ export type ClientMessage =
   /** `ageMs`: how long ago the person tapped, when the tap waited on the phone for the connection. */
   | { type: 'lost'; sentenceId?: string; ageMs?: number }
   | { type: 'undo_lost' }
+  /** "Good point": something landed. Linked to the sentence said just before, like `lost`. */
+  | { type: 'like'; ageMs?: number }
   | { type: 'clarity'; checkId: string; answer: ClarityAnswer }
   | { type: 'ask'; text: string }
+  /** Send my notes by Telegram message when the talk ends (after Telegram's write-access prompt). */
+  | { type: 'notes_optin'; on: boolean }
+  /** Three short lines on the last 5 minutes, only for the person asking. */
+  | { type: 'catchup' }
   | { type: 'upvote'; qid: string }
   | { type: 'vote'; pollId: string; option: number }
 
@@ -215,16 +270,23 @@ export type ServerMessage =
   | { type: 'stt'; state: 'off' | 'connecting' | 'on' | 'no_key' | 'error'; detail?: string }
   | { type: 'tray'; items: TrayItem[] }
   | { type: 'check'; check: CheckState | null }
+  | { type: 'recap'; recap: Recap }
+  /** "Good point" taps in the last LIKE_WINDOW_MS, batched like the tray. */
+  | { type: 'likes'; recent: number }
   /** Running poll for the lens (null: none). `listening` while waiting for "say it again". */
   | { type: 'poll_live'; poll: PollState | null; listening: boolean }
   // attendee
   | { type: 'welcome'; anonymous: true; guest: boolean }
   | { type: 'me'; marks: MyMark[] }
+  /** The server took a "Good point" tap. */
+  | { type: 'liked' }
   | { type: 'ask_clarity'; checkId: string; topic: string; quote: string }
   | { type: 'clarity_closed'; checkId: string }
   | { type: 'questions'; items: QuestionView[]; left: number }
   | { type: 'ask_result'; ok: boolean; message: string }
   | { type: 'poll'; poll: PollView | null }
+  | { type: 'notes'; notes: Notes }
+  | { type: 'catchup'; lines: string[]; message?: string }
 
 // ---- helpers ---------------------------------------------------------------
 
@@ -235,9 +297,23 @@ export function elapsedMs(talk: TalkState, now = Date.now()): number {
 }
 
 /** 754_000 → "12:34" */
+/** Whole-number percentages that always add up to 100 (largest remainder), e.g. 7 and 1 → 88 and 12. */
+export function percents(votes: number[]): number[] {
+  const total = votes.reduce((a, b) => a + b, 0)
+  if (!total) return votes.map(() => 0)
+  const exact = votes.map((v) => (v / total) * 100)
+  const out = exact.map(Math.floor)
+  const order = exact.map((e, i) => [e - Math.floor(e), i] as const).sort((a, b) => b[0] - a[0])
+  for (let k = 0; k < 100 - out.reduce((a, b) => a + b, 0); k++) out[order[k][1]]++
+  return out
+}
+
 export function formatClock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  // Talks over an hour read 1:05:09, not 65:09.
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${Math.floor(s / 60)}:${ss}`
 }
 
 export function parseClientMessage(raw: string): ClientMessage | null {

@@ -102,6 +102,8 @@ for (let i = 0; i < 6; i++) {
   crowd.push(s)
 }
 check('6 attendees join anonymously', crowd.every((s) => s.msgs.some((m) => m.type === 'welcome')))
+// The first attendee asks for notes by message (Telegram would ask them first; this fake id has no chat, so delivery fails quietly).
+send(crowd[0], { type: 'notes_optin', on: true })
 const forged = await socket(`${wsBase}/ws?talk=${talkId}&role=attendee`, { type: 'hello', role: 'attendee', initData: initDataFor(1, talkId).replace(/hash=[0-9a-f]+/, 'hash=00') })
 check('forged initData is refused', forged.closed === 4001 || forged.msgs.some((m) => m.type === 'welcome' && m.guest))
 
@@ -119,6 +121,14 @@ a.on.push((m) => {
 })
 d.on.push((m) => {
   if (m.type === 'caption' && /eight dollars/i.test(m.sentence.text)) send(d, { type: 'lost', sentenceId: m.sentence.id })
+})
+let likedSent = false
+b.on.push((m) => {
+  if (!likedSent && m.type === 'caption' && /ten seats/i.test(m.sentence.text)) {
+    likedSent = true
+    say('attendees heard "ten seats are free": 3 tap Good point')
+    ;[b, c, e].forEach((s, k) => setTimeout(() => send(s, { type: 'like' }), 200 + k * 300))
+  }
 })
 const plan = new Map([[a, 'clearer'], [b, 'clearer'], [c, 'clearer'], [d, 'still_lost']]) // e stays silent
 for (const s of crowd) {
@@ -164,7 +174,10 @@ glasses.on.push((m) => {
     tray = lost
     say(`lens tray: "${tray.topic}" · ${tray.count} of ${tray.people} · “${tray.quote}”`)
     send(glasses, { type: 'open_item', id: tray.id })
-    setTimeout(() => { checkSent = true; send(glasses, { type: 'send_check', spanId: tray.id }) }, 3000)
+    // The speaker re-explains for a few sentences before asking.
+    setTimeout(() => { checkSent = true; send(glasses, { type: 'send_check', spanId: tray.id }) }, 8000)
+  } else if (lost && tray && lost.id === tray.id) {
+    tray = { ...tray, ...lost } // the signal shows from the first tap; its count grows as the others tap
   }
   if (m.type === 'check' && m.check?.open && m.check.clearer + m.check.stillLost >= 4) setTimeout(() => send(glasses, { type: 'close_check' }), 500)
   if (m.type === 'check' && m.check && !m.check.open) finalCheck = m.check
@@ -185,6 +198,9 @@ check('the lens gets one confusion signal', !!tray && tray.kind === 'lost')
 check('the signal counts all 5 people who tapped', tray?.count === 5, `count ${tray?.count}`)
 check('the card quotes the sentence they missed', /eight dollars|peak seat/i.test(tray?.quote ?? ''), tray?.quote)
 check('the card has a short topic', !!tray?.topic && tray.topic.length <= 28, tray?.topic)
+const goodSeen = Math.max(0, ...glasses.msgs.filter((m) => m.type === 'likes').map((m) => m.recent))
+check('the lens counts Good point taps in the strip', likedSent && goodSeen === 3, `up to ${goodSeen}`)
+check('a Good point tap is confirmed to the phone', b.msgs.some((m) => m.type === 'liked'))
 const asked = crowd.filter((s) => s.msgs.some((m) => m.type === 'ask_clarity'))
 check('"Is that clearer now?" goes only to those 5', checkSent && asked.length === 5 && !asked.includes(quiet), `${asked.length} asked`)
 const me = a.msgs.filter((m) => m.type === 'me').pop()
@@ -234,10 +250,43 @@ await sleep(1000)
 const trayAfter = glasses.msgs.filter((m) => m.type === 'tray').pop()?.items ?? []
 check('answered questions leave the tray', lastQuestions(a)[0]?.status === 'answered' && !trayAfter.some((t) => t.kind === 'questions'))
 
-// ---- 7. end of talk ----------------------------------------------------------------------------
+// ---- 7. catch me up ------------------------------------------------------------------------------
+const catchUp = await new Promise((resolve) => {
+  const f = (m) => { if (m.type === 'catchup') { quiet.on.splice(quiet.on.indexOf(f), 1); resolve(m) } }
+  quiet.on.push(f)
+  send(quiet, { type: 'catchup' })
+  setTimeout(() => resolve(null), 10_000)
+})
+check('Catch me up gives the asker 3 short lines', catchUp?.lines?.length === 3 && catchUp.lines.every((l) => l.length <= 48), catchUp?.lines?.join(' | '))
+check('nobody else gets them', !crowd.filter((x) => x !== quiet).some((x) => x.msgs.some((m) => m.type === 'catchup')))
+
+// ---- 8. end of talk ----------------------------------------------------------------------------
 send(glasses, { type: 'action', action: 'end_talk' })
 await sleep(1500)
 check('ending the talk reaches everyone', quiet.msgs.some((m) => m.type === 'talk' && m.talk.status === 'ended'))
+const recapOf = () => glasses.msgs.filter((m) => m.type === 'recap').pop()?.recap
+for (let i = 0; i < 40 && !(recapOf()?.summary?.length); i++) await sleep(500)
+const recap = recapOf()
+check('the lens gets a recap: lost moments, questions, polls', recap?.lost.length === 1 && recap.lost[0].check?.clearer === 3 && recap.questions.length === 1 && recap.polls.length === 1,
+  recap ? `lost ${recap.lost.length}, questions ${recap.questions.length}, polls ${recap.polls.length}` : 'none')
+check('the recap has a 3-line summary', recap?.summary.length === 3, recap?.summary.join(' | '))
+check('the recap lists the good points by sentence', recap?.likes === 3 && /ten seats/i.test(recap?.liked?.[0]?.quote ?? ''),
+  recap ? `${recap.likes} · “${recap.liked?.[0]?.quote ?? ''}”` : 'none')
+for (let i = 0; i < 10 && !a.msgs.some((m) => m.type === 'notes'); i++) await sleep(500)
+const notesA = a.msgs.filter((m) => m.type === 'notes').pop()?.notes
+check('each person gets notes on where they got lost, with the re-explanation and their answer',
+  /eight dollars|peak seat/i.test(notesA?.lost[0]?.sentence ?? '') && !!notesA?.lost[0]?.reexplained && notesA?.lost[0]?.yourAnswer === 'clearer',
+  notesA?.lost[0] ? `“${notesA.lost[0].sentence.slice(0, 40)}…” → ${notesA.lost[0].yourAnswer}` : 'none')
+const notesB = b.msgs.filter((m) => m.type === 'notes').pop()?.notes
+check('notes list the good points that person marked', notesB?.liked?.length === 1 && /ten seats/i.test(notesB.liked[0].sentence) && notesQuiet0(),
+  notesB?.liked?.[0]?.sentence)
+function notesQuiet0() { return (quiet.msgs.filter((m) => m.type === 'notes').pop()?.notes?.liked?.length ?? -1) === 0 }
+const notesQuiet = quiet.msgs.filter((m) => m.type === 'notes').pop()?.notes
+check('someone who never tapped gets the summary and no lost moments', notesQuiet?.lost.length === 0 && notesQuiet.summary.length === 3)
+const late = await socket(`${wsBase}/ws?talk=${talkId}&role=attendee`, { type: 'hello', role: 'attendee', initData: initDataFor(980_000_099, talkId) })
+await sleep(500)
+check('the transcript is gone: a late joiner gets notes, not captions', late.msgs.some((m) => m.type === 'notes') && !late.msgs.some((m) => m.type === 'caption'))
+late.ws.close()
 const after = await http('/speaker/talk', { headers: { Authorization: `Bearer ${token}` } })
 check('an ended talk no longer opens on the glasses', after.body?.talk?.id !== talkId)
 

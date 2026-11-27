@@ -58,6 +58,15 @@ describe('polls', () => {
     expect(d.listening(1000 + POLL_REDO_MS)).toBe(false)
   })
 
+  it('a confirming follow-up keeps the card; new options replace a wrong guess', () => {
+    const d = new PollDesk()
+    const s1 = d.suggest('Which do you prefer?', ['Monthly', 'Yearly'], 0)!
+    expect(d.suggest('Which do you prefer, monthly or yearly?', ['monthly', 'yearly'], 1000)).toBe(s1)
+    const s2 = d.suggest('Which do you prefer?', ['Per seat', 'Per team', 'Usage based'], 2000)!
+    expect(s2.options).toEqual(['Per seat', 'Per team', 'Usage based'])
+    expect(d.trayItem()?.options).toHaveLength(3)
+  })
+
   it('expires an unopened suggestion after 20 s, keeps an opened one', () => {
     const d = new PollDesk()
     const s = d.suggest('Which pricing?', ['Per seat', 'Per team'], 0)!

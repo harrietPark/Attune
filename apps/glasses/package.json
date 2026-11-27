@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "sim": "evenhub-simulator http://localhost:5173 --automation-port 9898",
     "qr": "node ../../scripts/qr.mjs 5173",
-    "pack": "npm run build && evenhub pack app.json dist -o attune.ehpk"
+    "pack": "npm run build && evenhub pack app.json dist -o attune.ehpk --sdk-ver 0.0.16"
   },
   "dependencies": {
     "@attune/protocol": "0.1.0",

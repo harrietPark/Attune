@@ -6,8 +6,22 @@
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
-    { "name": "g2-microphone", "desc": "Transcribe the talk while it is being recorded" },
-    { "name": "network", "desc": "Connect to the Attune server", "whitelist": ["https://attune-dev.harrietsjpark.workers.dev", "https://attune.harrietsjpark.workers.dev"] }
+    {
+      "name": "g2-microphone",
+      "desc": "Transcribe the talk while it is being recorded"
+    },
+    {
+      "name": "network",
+      "desc": "Connect to the Attune server",
+      "whitelist": [
+        "https://attune-dev.harrietsjpark.workers.dev",
+        "wss://attune-dev.harrietsjpark.workers.dev",
+        "https://attune.harrietsjpark.workers.dev",
+        "wss://attune.harrietsjpark.workers.dev"
+      ]
+    }
   ],
-  "supported_languages": ["en"]
+  "supported_languages": [
+    "en"
+  ]
 }

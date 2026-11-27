@@ -32,6 +32,10 @@ export interface SttCallbacks {
 
 const OPENAI_REALTIME_URL = 'https://api.openai.com/v1/realtime?intent=transcription'
 
+/** The live transcript ends a sentence, and nothing new has come for this long: commit there. */
+export const SENTENCE_QUIET_MS = 700
+export const endsSentence = (text: string): boolean => /[.?!…]["'”’)]*\s*$/.test(text)
+
 export class OpenAIRealtimeStt {
   private ws: WebSocket | null = null
   private closing = false
@@ -41,6 +45,12 @@ export class OpenAIRealtimeStt {
   private readonly committedTurns: Turn[] = []
   private readonly turnByItem = new Map<string, Turn>()
   private readonly partialByItem = new Map<string, string>()
+  /** Items OpenAI has confirmed as committed; their late deltas are not "live" any more. */
+  private readonly committedIds = new Set<string>()
+  /** Transcript of the audio sent since the last commit, and when it last grew. */
+  private live = { text: '', at: 0 }
+  /** Items that already had text when we last committed: their late deltas belong to that commit. */
+  private readonly beforeCommit = new Set<string>()
 
   constructor(
     private readonly opts: SttOptions,
@@ -102,6 +112,12 @@ export class OpenAIRealtimeStt {
     const up = this.resampler.process(samples)
     this.sendJson({ type: 'input_audio_buffer.append', audio: bytesToBase64(int16ToBytes(up)) })
     for (const t of turns) this.commit(t)
+    // In a noisy room the energy check may never hear a pause; the transcript itself still shows
+    // where a sentence ended.
+    if (!turns.length && endsSentence(this.live.text) && Date.now() - this.live.at >= SENTENCE_QUIET_MS && this.segmenter.quietNow()) {
+      const t = this.segmenter.cut()
+      if (t) this.commit(t)
+    }
   }
 
   /** Commits any open turn and closes the upstream socket. */
@@ -117,6 +133,8 @@ export class OpenAIRealtimeStt {
   private commit(turn: Turn): void {
     this.committedTurns.push({ t0: turn.t0 + this.opts.offsetMs, t1: turn.t1 + this.opts.offsetMs })
     this.sendJson({ type: 'input_audio_buffer.commit' })
+    this.live = { text: '', at: 0 }
+    for (const id of this.partialByItem.keys()) this.beforeCommit.add(id)
   }
 
   private sendJson(obj: unknown): void {
@@ -132,12 +150,14 @@ export class OpenAIRealtimeStt {
       case 'input_audio_buffer.committed': {
         const turn = this.committedTurns.shift()
         if (ev.item_id && turn) this.turnByItem.set(ev.item_id, turn)
+        if (ev.item_id) this.committedIds.add(ev.item_id)
         break
       }
       case 'conversation.item.input_audio_transcription.delta': {
         if (!ev.item_id || !ev.delta) break
         const text = (this.partialByItem.get(ev.item_id) ?? '') + ev.delta
         this.partialByItem.set(ev.item_id, text)
+        if (!this.committedIds.has(ev.item_id) && !this.beforeCommit.has(ev.item_id)) this.live = { text, at: Date.now() }
         this.cb.onPartial(ev.item_id, text)
         break
       }
@@ -147,6 +167,8 @@ export class OpenAIRealtimeStt {
         const turn = this.turnByItem.get(ev.item_id) ?? { t0: 0, t1: 0 }
         this.turnByItem.delete(ev.item_id)
         this.partialByItem.delete(ev.item_id)
+        this.committedIds.delete(ev.item_id)
+        this.beforeCommit.delete(ev.item_id)
         if (text) this.cb.onSentence({ id: ev.item_id, t0: turn.t0, t1: turn.t1, text })
         break
       }

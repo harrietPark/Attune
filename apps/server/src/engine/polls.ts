@@ -39,6 +39,8 @@ export interface PollsState {
   /** The running poll, or the last closed one (so late joiners still see results). */
   current: Poll | null
   redoUntil: number | null
+  /** Every poll that closed with results, for the recap and notes. */
+  history?: Poll[]
 }
 
 export function cleanOptions(options: string[]): string[] {
@@ -87,6 +89,9 @@ export class PollDesk {
   suggest(question: string, options: string[], now: number): Suggestion | null {
     const opts = cleanOptions(options)
     if (this.running || opts.length < 2 || !question.trim()) return null
+    // The same poll heard again (the follow-up caption confirmed it): keep the card the speaker may be reading.
+    const cur = this.s.suggestion
+    if (cur && cur.options.join('|').toLowerCase() === opts.join('|').toLowerCase()) return cur
     const id = this.s.suggestion?.opened ? this.s.suggestion.id : `p${++this.s.seq}`
     this.s.suggestion = { id, question: question.trim().slice(0, 120), options: opts, createdAt: now, opened: this.s.suggestion?.opened ?? false }
     this.s.redoUntil = null
@@ -145,6 +150,7 @@ export class PollDesk {
     if (!p) return null
     p.open = false
     p.closedAt = now
+    this.s.history = [...(this.s.history ?? []), p]
     return p
   }
 
@@ -153,6 +159,14 @@ export class PollDesk {
     if (!this.running) return false
     this.s.current = null
     return true
+  }
+
+  /** Closed polls with counts, oldest first. */
+  closed(): { poll: Poll; votes: number[]; total: number }[] {
+    return (this.s.history ?? []).map((p) => {
+      const votes = p.options.map((_, i) => Object.values(p.votes).filter((v) => v === i).length)
+      return { poll: p, votes, total: votes.reduce((a, b) => a + b, 0) }
+    })
   }
 
   trayItem(): PollItem | null {
