@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/g0z_ZqKwpew"><strong>▶ Watch the demo video (3 min)</strong></a>
+  <a href="https://youtu.be/038dZm8T92U"><strong>▶ Watch the demo video (2:41)</strong></a>
 </p>
 
-[![The speaker's G2 lens showing LOST · 6 of 23 and the sentence; attendee A's phone shows the sentence they flagged, attendee B's the buttons](.github/media/demo-stage.jpg)](https://youtu.be/g0z_ZqKwpew)
+[![The speaker's G2 lens showing LOST · 6 of 23 and the sentence; attendee A's phone shows the sentence they flagged, attendee B's the buttons](.github/media/demo-stage.jpg)](https://youtu.be/038dZm8T92U)
 <p align="center"><sub>The speaker's lens in the Even Hub simulator (left) and two attendees in Telegram (right).</sub></p>
 
 ## Why
