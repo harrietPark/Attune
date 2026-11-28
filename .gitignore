@@ -20,13 +20,5 @@ recordings/
 .DS_Store
 
 # notes, design drafts and the demo-video tools: kept locally, not part of the app
-docs/BUILD_ORDER.md
-docs/TECH_PLAN.md
-docs/SUBMISSION.md
-docs/DEMO_VIDEO.md
-docs/design/
+docs/
 scripts/demo/
-docs/media/lens/answering.png
-docs/media/lens/lost-card.png
-docs/media/logo/*
-!docs/media/logo/attune-icon-tile.png

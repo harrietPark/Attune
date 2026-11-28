@@ -746,7 +746,7 @@ export class TalkRoom extends DurableObject<Env> {
 
   private startStt(offsetMs = this.talk.elapsedBeforeMs): void {
     if (!this.env.OPENAI_API_KEY) {
-      this.setSttStatus('no_key', 'Add OPENAI_API_KEY to apps/server/.dev.vars (see docs/KEYS.md)')
+      this.setSttStatus('no_key', 'Add OPENAI_API_KEY to apps/server/.dev.vars (see "Keys and accounts" in the README)')
       return
     }
     const stt = new OpenAIRealtimeStt(

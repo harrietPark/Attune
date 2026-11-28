@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/logo/attune-icon-tile.png" width="96" alt="Attune icon: a raised hand in pixel art" />
+  <img src=".github/media/logo/attune-icon-tile.png" width="96" alt="Attune icon: a raised hand in pixel art" />
 </p>
 
 <h1 align="center">Attune</h1>
@@ -13,7 +13,7 @@
   <a href="https://youtu.be/g0z_ZqKwpew"><strong>▶ Watch the demo video (3 min)</strong></a>
 </p>
 
-[![The speaker's G2 lens showing LOST · 6 of 23 and the sentence; attendee A's phone shows the sentence they flagged, attendee B's the buttons](docs/media/demo-stage.jpg)](https://youtu.be/g0z_ZqKwpew)
+[![The speaker's G2 lens showing LOST · 6 of 23 and the sentence; attendee A's phone shows the sentence they flagged, attendee B's the buttons](.github/media/demo-stage.jpg)](https://youtu.be/g0z_ZqKwpew)
 <p align="center"><sub>The speaker's lens in the Even Hub simulator (left) and two attendees in Telegram (right).</sub></p>
 
 ## Why
@@ -34,7 +34,7 @@ You're explaining pricing to 23 people. Six of them don't follow one sentence. N
 
 Three taps. No typing, no phone, no looking away.
 
-| ![CHECKING · asked the 6 who were lost, answers coming in](docs/media/lens/checking.png) | ![Clearer now · 5 of 6 · Still lost 1, back at the edge of the lens](docs/media/lens/result.png) |
+| ![CHECKING · asked the 6 who were lost, answers coming in](.github/media/lens/checking.png) | ![Clearer now · 5 of 6 · Still lost 1, back at the edge of the lens](.github/media/lens/result.png) |
 |:---:|:---:|
 | Asking only those six | The result, back at the edge |
 
@@ -50,10 +50,10 @@ Three taps. No typing, no phone, no looking away.
 
 The middle of the lens stays empty until the speaker taps; everything waits at the edge. Tap to open, swipe for the next card, double tap to go back. Real frames at 576 × 288, enlarged:
 
-| ![A poll heard in the speaker's voice](docs/media/lens/poll-suggestion.png) | ![The most upvoted question](docs/media/lens/question.png) |
+| ![A poll heard in the speaker's voice](.github/media/lens/poll-suggestion.png) | ![The most upvoted question](.github/media/lens/question.png) |
 |:---:|:---:|
 | A poll from a question said out loud | The top question |
-| ![The poll's votes, seen only by the speaker](docs/media/lens/poll-live.png) | ![The recap after the talk](docs/media/lens/recap.png) |
+| ![The poll's votes, seen only by the speaker](.github/media/lens/poll-live.png) | ![The recap after the talk](.github/media/lens/recap.png) |
 | Votes, seen only by the speaker | The recap after the talk |
 
 ## Telegram
@@ -90,7 +90,7 @@ Tested with 80 unit tests and a 47-check end-to-end run in which the speaker, th
 
 ## Run it
 
-You need Node.js 20+, a Telegram bot token and an OpenAI API key ([how to get them](docs/KEYS.md)).
+You need Node.js 20+, an OpenAI API key and a Telegram bot token (see *Keys and accounts* below).
 
 ```bash
 npm install
@@ -110,8 +110,45 @@ npm run telegram:dev -- https://attune-dev.<account>.workers.dev
 
 **On G2:** install `attune.ehpk` from [Releases](https://github.com/harrietPark/Attune/releases), open Attune, and send the 6-digit code on the lens to the bot.
 
-Building the `.ehpk`, pairing, and testing without an audience: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+<details>
+<summary><strong>Keys and accounts</strong></summary>
 
+<br />
+
+Every secret goes in `apps/server/.dev.vars` (git-ignored). A deployed server reads them from Cloudflare instead: `npm run secrets:dev` copies them there without printing them.
+
+- **OpenAI API key.** Add a little credit, then create a key at [platform.openai.com/api-keys](https://platform.openai.com/api-keys) and set `OPENAI_API_KEY=`. <http://localhost:8787/health> then shows `"openaiKey": "set"`.
+- **Telegram bot token.** Send `/newbot` to [@BotFather](https://t.me/BotFather) and set `TELEGRAM_BOT_TOKEN=`. After the first deploy, in BotFather: turn on inline mode (`/setinline`, for *Share to a group*) and set the bot's Main Mini App to `https://attune-dev.<account>.workers.dev/app/`.
+- **Two random secrets.** `TELEGRAM_WEBHOOK_SECRET=` and `PAIRING_SECRET=`, each from `openssl rand -hex 24`.
+- **Cloudflare.** Sign up (free plan), run `npx wrangler login`, and open **Workers & Pages** once in the [dashboard](https://dash.cloudflare.com) so your `workers.dev` subdomain exists.
+- **Even Hub developer access** (for G2). Register in the [Even Realities app](https://evenapp.evenrealities.com), sign in once at [hub.evenrealities.com](https://hub.evenrealities.com/login) with the same account (this turns on Developer Mode), then reopen the app.
+
+</details>
+
+<details>
+<summary><strong>Developing and testing</strong></summary>
+
+<br />
+
+- **Simulator.** Click = tap, double-click = double tap, arrow keys = swipe. It listens to your laptop microphone; `VITE_MIC=off npm run dev` for screen-only tests.
+- **G2 during development.** `npm run qr -w @attune/glasses`, then scan it in the Even app's developer section.
+- **Against a deployed server.** `VITE_TALK_ID= VITE_SERVER_URL=https://attune-dev.<account>.workers.dev npm run dev`: the lens shows a 6-digit code to send to the bot.
+- **The `.ehpk`.** `VITE_SERVER_URL=https://attune-dev.<account>.workers.dev npm run pack -w @attune/glasses` writes `apps/glasses/attune.ehpk`. No keys go into it; the server address must be in `app.json`'s network whitelist.
+- **A fake room.** `npm run fake -- --people 23 --on "peak seat:6"`, then `npm run fake-speaker -- --demo --keep-live`: six fake attendees tap at "peak seat" and the lens shows `? 6`.
+- **Checks.** `npm test` (80 unit tests), `npm run typecheck`, `npm run e2e` (47 checks; add `--url <server>` for a deployed one).
+
+| On the lens | Tap | Double tap |
+|---|---|---|
+| Ready | Start the talk (recording starts here) | Exit |
+| Live | Open the boxed item (swipe moves the box) | Menu: pause, end |
+| Confusion card | Ask those people *Is that clearer now?* | Back |
+| Checking | Done: one result line | Back, keep counting |
+| Poll suggestion | Start the poll (swipe: say it again) | Ignore |
+| Poll running | Close and show results | Cancel |
+| Question (swipe: next) | Answering now | Back |
+| Answering | Done | Back, not answered |
+
+</details>
 ---
 
 Built by [Seonjeong Park](https://github.com/harrietPark). Nothing in this repository existed before 23 November 2026; it uses open-source libraries and the Even Hub SDK, CLI and simulator.

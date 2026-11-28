@@ -1,5 +1,5 @@
 // Points the bot at a deployed Worker: webhook (with the secret header), commands, menu button.
-// Two settings only BotFather can change (see docs/KEYS.md): inline mode (/setinline) and the
+// Two settings only BotFather can change (see "Keys and accounts" in the README): inline mode (/setinline) and the
 // Main Mini App (Bot Settings → Configure Mini App), which t.me/<bot>?startapp=<talk> links open.
 //   npm run telegram:dev -- https://attune-dev.<account>.workers.dev
 // Reads TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET from apps/server/.dev.vars and never prints them.

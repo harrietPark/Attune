@@ -1,6 +1,6 @@
 # Attune server secrets for local development. `wrangler dev` reads apps/server/.dev.vars.
 # Copy this file to .dev.vars and fill in the values. .dev.vars is git-ignored: never commit it
-# and never paste these values into chat. Step-by-step: docs/KEYS.md
+# and never paste these values into chat. Step-by-step: "Keys and accounts" in README.md
 
 # 1) OpenAI API key (transcription + AI) → https://platform.openai.com/api-keys
 #    Needed from Phase 0, step 4. Looks like: sk-proj-...
