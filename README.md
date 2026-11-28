@@ -59,7 +59,7 @@ The middle of the lens stays empty until the speaker taps; everything waits at t
 ## Telegram
 
 - **Bot.** `/new` creates a talk and replies with a QR code for your slides, a link, and *Share to a group* (posted through inline mode, so the bot never joins the group). It also pairs the glasses and sends the recap and notes.
-- **Mini App.** People join from the QR with nothing to install and no account. It uses Telegram's theme, main button and write-access prompt; the server checks the signed `initData`, and each person is an anonymous ID for that talk.
+- **Mini App.** People join from the QR in Telegram with no extra app or separate Attune account. It uses Telegram's theme, main button and write-access prompt; the server checks the signed `initData`, and each person is an anonymous ID for that talk.
 
 ## Privacy
 
@@ -91,18 +91,19 @@ Tested with 80 unit tests and a 47-check end-to-end run in which the speaker, th
 
 ## Run it
 
-You need Node.js 20+, an OpenAI API key and a Telegram bot token (see *Keys and accounts* below).
+With Node.js 20+, you can try the local simulator and browser preview without API keys. Add an OpenAI API key for live captions and AI features. Follow the Telegram setup below to test pairing and bot messages.
 
 ```bash
 npm install
-cp apps/server/.dev.vars.example apps/server/.dev.vars   # add your keys
 npm run dev    # server :8787 · glasses app :5173 · Mini App :5174
 npm run sim    # in a second terminal: the Even Hub simulator
 ```
 
 `npm run sim` uses the simulator installed by `npm install`.
 
-Join at <http://localhost:5174>, click the lens in the simulator to start, and talk into your laptop microphone.
+Join at <http://localhost:5174> and click the lens in the simulator to start a demo talk.
+
+For live captions, copy `apps/server/.dev.vars.example` to `apps/server/.dev.vars`, set `OPENAI_API_KEY`, and restart `npm run dev`. Start the talk and speak into your laptop microphone.
 
 **Deploy** to Cloudflare (free plan):
 
