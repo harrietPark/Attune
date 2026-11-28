@@ -27,9 +27,7 @@
     "secrets:dev": "node scripts/secrets.mjs dev",
     "secrets:prod": "node scripts/secrets.mjs prod",
     "telegram:dev": "node scripts/telegram-setup.mjs",
-    "e2e": "node scripts/e2e.mjs",
-    "demo:record": "node scripts/demo/record.mjs",
-    "demo:edit": "node scripts/demo/edit.mjs"
+    "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

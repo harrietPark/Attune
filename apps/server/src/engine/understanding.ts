@@ -347,7 +347,10 @@ export class UnderstandingEngine {
       focus = m.explicitId
     } else {
       const sents = this.s.sentences
-      const caughtUp = sents.length > 0 && sents[sents.length - 1].t1 >= m.t
+      // Caught up when the captions reach the tap, or nearly: a tap focuses on what was said reactionMs
+      // before it, so a caption still on its way could not change which line it is about. People tap
+      // just after the sentence they missed, and that tap should count at once, not after the next one.
+      const caughtUp = sents.length > 0 && sents[sents.length - 1].t1 >= m.t - this.cfg.reactionMs
       const waited = now - m.at >= this.cfg.linkWaitMs
       if (!caughtUp && !(force && waited)) return false
       const inWindow = sents.filter((sn) => sn.t1 >= m.t - this.cfg.linkWindowMs && sn.t0 < m.t)

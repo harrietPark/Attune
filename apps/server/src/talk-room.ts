@@ -48,8 +48,6 @@ const MAX_MESSAGE_CHARS = 4000
 
 const LOG_AUDIO_EVERY = 20 // frames of 500 ms → one log line every 10 s of audio
 const MIN_TAP_GAP_MS = 1500
-/** A new signal waits this long for its AI topic so the card does not change under the speaker's eyes. */
-const TOPIC_WAIT_MS = 4000
 const CAPTIONS_ON_JOIN = 20
 
 /**
@@ -81,8 +79,6 @@ export class TalkRoom extends DurableObject<Env> {
   /** Catch-me-up lines, shared by everyone who asks within the same minute. */
   private catchUpCache: { minute: number; lines: string[] } | null = null
   private wrapped = false
-  /** Signals waiting for their topic label: span id → give up at (epoch ms). */
-  private readonly awaitingTopic = new Map<string, number>()
   /** Telegram user id of the speaker who created the talk; null for open dev talks like "demo". */
   private ownerId: string | null = null
 
@@ -570,7 +566,8 @@ export class TalkRoom extends DurableObject<Env> {
     const q = this.questions.add(key, local.text, Date.now())
     this.log(`[question] ${q.id} from ${key.slice(0, 4)}…`)
     this.send(ws, { type: 'ask_result', ok: true, message: 'Sent anonymously. You’ll see when the speaker has seen it.' })
-    await this.questionsChanged(false)
+    // A new question shows on the lens at once; upvotes on it are batched like everything else.
+    await this.questionsChanged(true)
   }
 
   /** Saves, refreshes every attendee's list, and updates the lens (now for the speaker's own actions). */
@@ -643,25 +640,25 @@ export class TalkRoom extends DurableObject<Env> {
 
   // ---- engine plumbing -----------------------------------------------------------
 
-  /** New signals get an AI topic label in the background. */
+  /** New signals go to the lens at once (with a few words of the sentence as their label), and get an AI
+   *  topic in the background that replaces the label when it arrives. Waiting for the AI first left the
+   *  speaker seeing nothing for a second or more after people tapped. */
   private evaluate(now: number): void {
-    for (const spanId of this.engine.evaluate(this.people(), now)) {
+    const fresh = this.engine.evaluate(this.people(), now)
+    if (fresh.length) this.pushTray()
+    for (const spanId of fresh) {
       this.engineDirty = true
       const span = this.engine.span(spanId)
       this.log(`[signal] ${spanId}: ${this.engine.markersOf(spanId).length} people at "${this.engine.quoteOf(spanId)?.text ?? ''}"`)
       const quote = this.engine.quoteOf(spanId)
       const before = (span?.sentenceIds ?? []).map((id) => this.engine.sentence(id)).filter((sn) => sn && quote && sn.t0 < quote.t0).map((sn) => sn!.text)
       if (!this.env.OPENAI_API_KEY) continue
-      this.awaitingTopic.set(spanId, now + TOPIC_WAIT_MS)
       this.ctx.waitUntil(
         topicLabel(this.ai(), quote?.text ?? '', before).then((topic) => {
-          this.awaitingTopic.delete(spanId)
-          if (topic) {
-            this.engine.setTopic(spanId, topic)
-            this.engineDirty = true
-            this.log(`[signal] ${spanId} topic: ${topic}`)
-          }
-          // A new signal is the one thing worth not batching: show it as soon as it has its name.
+          if (!topic) return
+          this.engine.setTopic(spanId, topic)
+          this.engineDirty = true
+          this.log(`[signal] ${spanId} topic: ${topic}`)
           this.pushTray()
         }),
       )
@@ -684,8 +681,7 @@ export class TalkRoom extends DurableObject<Env> {
 
   /** Sends the tray to the lens when it changed. `force` skips the batch for the speaker's own actions. */
   private pushTray(force = false): void {
-    const now = Date.now()
-    const items = this.trayItems(now)
+    const items = this.trayItems()
     const json = JSON.stringify(items)
     if (json === this.trayJson && !force) return
     this.trayJson = json
@@ -693,11 +689,11 @@ export class TalkRoom extends DurableObject<Env> {
   }
 
   /** Poll suggestion first (it expires), then confusion signals, then questions. */
-  private trayItems(now = Date.now()): TrayItem[] {
+  private trayItems(): TrayItem[] {
     const items: TrayItem[] = []
     const poll = this.polls.trayItem()
     if (poll) items.push(poll)
-    items.push(...this.engine.tray(this.people()).filter((it) => !((this.awaitingTopic.get(it.id) ?? 0) > now)))
+    items.push(...this.engine.tray(this.people()))
     const open = this.questions.unanswered()
     if (open.length) items.push({ id: 'questions', kind: 'questions', count: open.length, list: open })
     return items

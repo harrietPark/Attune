@@ -1,6 +1,6 @@
 # Development
 
-Everything beyond the quick start in the [README](../README.md): local URLs, running on G2, testing without people, deploying, and recording the demo video.
+Everything beyond the quick start in the [README](../README.md): local URLs, running on G2, testing without people, and deploying.
 
 ## Local URLs
 
@@ -73,7 +73,7 @@ npm run fake-speaker -- --demo --keep-live
 
 Six fake attendees tap *Didn't get that* at "peak seat"; a few seconds later the tray shows `? 6`. In the `fake` terminal: `l` = 3 more taps, `L` = 8, `u` = undo one, `q` = quit. Fake attendees sign in with Telegram `initData` signed by your bot token, like real phones.
 
-Checks: `npm test` (60 unit tests) · `npm run typecheck` · `npm run ws-check`.
+Checks: `npm test` (80 unit tests) · `npm run typecheck` · `npm run ws-check`.
 
 End-to-end test (about 75 s, macOS). Every role is a script: the speaker in Telegram (updates posted to the bot webhook), the paired glasses, the voice, six attendees. 43 checks, from `/new` and pairing to everyone's notes and the deleted transcript.
 
@@ -91,20 +91,3 @@ npm run telegram:dev -- https://attune-dev.<account>.workers.dev   # webhook and
 ```
 
 In [@BotFather](https://t.me/BotFather): turn on inline mode (`/setinline`) and set the Main Mini App to `https://attune-dev.<account>.workers.dev/app/` ([KEYS.md](KEYS.md#2-telegram-bot-token-dev-bot)). On a new Cloudflare account, open **Workers & Pages** once in the [dashboard](https://dash.cloudflare.com) so it creates your `workers.dev` subdomain.
-
-## Recording the demo video
-
-One command plays a whole talk against a real server and films it at 1920×1080: the lens from the simulator on the left, two attendee phones running the real Mini App on the right, every tap automated, with step captions and the speaker's voice.
-
-```bash
-VITE_TALK_ID= VITE_MIC=off VITE_SERVER_URL=https://attune-dev.<account>.workers.dev npm run dev   # terminal 1
-npm run sim                                                         # terminal 2, on the pairing screen
-npm run demo:record -- --url https://attune-dev.<account>.workers.dev   # terminal 3
-```
-
-Output: `recordings/attune-demo-<time>.mp4`, a `.chapters.txt` with the time of each step, and stills. Needs macOS (`say`, `afconvert`, `swift`) and Google Chrome.
-
-- **Voice:** with `ELEVENLABS_API_KEY` in `apps/server/.dev.vars` (or `.env`), the lines are spoken by [ElevenLabs](https://elevenlabs.io); pick a voice with `--voice-id <id>`. Clips are cached in `scripts/audio/`, so re-takes are free. `--voice-only` makes the clips and stops so you can listen first. Your own voice: record the 11 lines in `scripts/demo/record.mjs` as `01.m4a` … `11.m4a` and add `--voice-dir <folder>`.
-- **Phone frame:** it stands in for the Telegram client. Like Telegram Web, it passes signed `initData` in the URL and draws the main button.
-- **The full cut:** `npm run demo:edit` turns the latest take into the submission video: the opening and closing in the speaker's view (two Pexels clips in `recordings/stock/` with the real lens frames on top), the take in between with waits sped up, a title and an end card. Output: `recordings/attune-video-<time>.mp4` and a `.cues.txt` with the time of each voice-over line. Add `--vo <folder>` with `vo1.m4a` … `vo9b.m4a` to lay the voice-over on top; the talk is turned down under each line.
-- Storyboard and script: [DEMO_VIDEO.md](DEMO_VIDEO.md).

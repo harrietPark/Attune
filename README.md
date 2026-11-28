@@ -1,56 +1,71 @@
-<img src="docs/media/logo/attune-icon-tile.png" width="88" alt="Attune icon: a raised hand in pixel art, as it appears in the Even Hub catalogue" align="right">
+<p align="center">
+  <img src="docs/media/logo/attune-icon-tile.png" width="96" alt="Attune icon: a raised hand in pixel art" />
+</p>
 
-# Attune
+<h1 align="center">Attune</h1>
 
-**Know when your audience is lost, while you're still talking.**
+<p align="center">
+  <strong>Read the room without looking away.</strong><br />
+  The audience reacts in Telegram. The speaker sees it on Even G2, while still talking.
+</p>
 
-People in the audience tap one button in Telegram when they don't follow. The speaker sees it on Even G2 glasses: how many people, and the exact sentence. After explaining again, one tap asks only those people *Is that clearer now?*
+<p align="center">
+  <a href="https://youtu.be/g0z_ZqKwpew"><strong>▶ Watch the demo video (3 min)</strong></a>
+</p>
 
-[Heads Up: Even Realities](https://dorahacks.io/hackathon/even-realities/detail) · Track 01 Messaging & News · Best Telegram integration · **Demo video:** _link coming_
+[![The speaker's G2 lens showing LOST · 6 of 23 and the sentence; attendee A's phone shows the sentence they flagged, attendee B's the buttons](docs/media/demo-stage.jpg)](https://youtu.be/g0z_ZqKwpew)
+<p align="center"><sub>The speaker's lens in the Even Hub simulator (left) and two attendees in Telegram (right).</sub></p>
 
-![Left: the speaker's G2 lens showing LOST · 6 of 23 and the sentence. Right: two attendees in the Telegram Mini App.](docs/media/demo-stage.jpg)
-*Left: the speaker's lens (Even Hub simulator). Right: two people in the audience, in the Telegram Mini App.*
+## Why
 
-## One minute of a talk with Attune
+*"Does that make sense?"* People nod, even when they're lost. Nobody wants to interrupt, and the speaker can't check a phone mid-sentence.
 
-You're presenting pricing to 23 people. You say *"…billed on the peak seat count of the cycle."* Six people don't get it. Nobody raises a hand.
+With Attune, the audience says it quietly in Telegram, and the speaker sees a small signal at the edge of the glasses.
 
-1. Each of the six taps **Didn't get that** in Telegram. The tap is linked to the sentence you just said.
-2. `? 6` appears in the corner of your lens. You keep talking.
-3. **Tap.** The lens shows `LOST · 6 of 23`, a short topic, and the sentence.
-4. You explain it again with an example. **Tap.** Only those six get *Is that clearer now?* on their phones.
+## How it works
+
+You're explaining pricing to 23 people. Six of them don't follow one sentence. Nobody raises a hand.
+
+1. They tap **Didn't get that** in Telegram. Each tap is linked to the sentence just said.
+2. `? 6` appears at the edge of the lens. You keep talking.
+3. **Tap.** The lens shows `LOST · 6 of 23`, a short topic and the sentence.
+4. You explain it again. **Tap.** Only those six get *Is that clearer now?*
 5. **Tap.** The lens shows `Clearer now · 5 of 6 · Still lost 1`.
 
-Three taps. No typing, no phone, no looking away from the room.
+Three taps. No typing, no phone, no looking away.
 
-## What else it does
+| ![CHECKING · asked the 6 who were lost, answers coming in](docs/media/lens/checking.png) | ![Clearer now · 5 of 6 · Still lost 1, back at the edge of the lens](docs/media/lens/result.png) |
+|:---:|:---:|
+| Asking only those six | The result, back at the edge |
 
-- **Ask out loud, get a poll.** Say *"Which do you prefer, per seat or per team?"* and the lens offers a poll with those two options. Tap to start, tap to close. Phones see the results only after it closes.
-- **Good point.** When something lands, people tap 👍. The lens strip shows a quiet count (*4 good points*, last minute), and the recap shows which sentences landed most.
-- **Anonymous questions.** Anyone can ask. Everyone sees the questions and upvotes them, without names. The lens shows the top one; tap, and every phone shows *Answering now*.
-- **Catch me up.** Someone who drifted off gets the last five minutes in three lines, only for them.
-- **After the talk.** The speaker gets a recap on the lens and in Telegram: where people got lost, whether it got clearer, the questions, the poll. Each person gets their own notes: the sentences they marked, how they were explained again, and the good points they tapped.
+## Also in a talk
+
+- **Good point.** People tap 👍 when something lands; the lens shows a quiet count.
+- **Poll by voice.** Ask a question out loud and it becomes a poll on the lens. Tap to send, tap to close.
+- **Anonymous questions.** Asked and upvoted without names; the top one shows on the lens.
+- **Catch me up.** The last five minutes in three lines, just for the person who asks.
+- **Notes and recap.** Each person gets their own notes; the speaker gets a recap in Telegram.
 
 ## On the lens
 
-Real frames at 576 × 288, shown larger. The middle stays empty until the speaker taps. Tap = do, swipe = next, double tap = back.
+The middle of the lens stays empty until the speaker taps; everything waits at the edge. Tap to open, swipe for the next card, double tap to go back. Real frames at 576 × 288, enlarged:
 
-| | |
-|---|---|
-| ![LOST · 6 of 23, topic and sentence](docs/media/lens/lost-card.png)<br>Who got lost, and at which sentence | ![CHECKING · asked the 6 who were lost](docs/media/lens/checking.png)<br>Answers from those six, live |
-| ![Poll suggestion heard in the speaker's voice](docs/media/lens/poll-suggestion.png)<br>A poll from a question said out loud | ![Poll running with counts](docs/media/lens/poll-live.png)<br>Votes, seen only by the speaker |
-| ![Top question with upvotes](docs/media/lens/question.png)<br>The most upvoted question | ![Recap after the talk](docs/media/lens/recap.png)<br>The recap at the end |
+| ![A poll heard in the speaker's voice](docs/media/lens/poll-suggestion.png) | ![The most upvoted question](docs/media/lens/question.png) |
+|:---:|:---:|
+| A poll from a question said out loud | The top question |
+| ![The poll's votes, seen only by the speaker](docs/media/lens/poll-live.png) | ![The recap after the talk](docs/media/lens/recap.png) |
+| Votes, seen only by the speaker | The recap after the talk |
 
 ## Telegram
 
-- **Bot.** `/new` creates a talk and replies with a QR for your slides, a link, and *Share to a group* (a *Join* button posted through inline mode; the bot never joins the group). The bot also pairs your glasses and sends the recap and notes.
-- **Mini App.** People join from the QR, nothing to install. The server checks Telegram's signed `initData`; each person becomes an anonymous ID for that talk. The Mini App uses Telegram's theme, main button, and the write-access prompt for notes. It never vibrates: nothing on the phone competes with the talk.
+- **Bot.** `/new` creates a talk and replies with a QR code for your slides, a link, and *Share to a group* (posted through inline mode, so the bot never joins the group). It also pairs the glasses and sends the recap and notes.
+- **Mini App.** People join from the QR with nothing to install and no account. It uses Telegram's theme, main button and write-access prompt; the server checks the signed `initData`, and each person is an anonymous ID for that talk.
 
 ## Privacy
 
-- Nothing is recorded until the speaker taps *Start*. Audio is never stored.
+- Nothing is transcribed until the speaker taps *Start*. Audio is never stored.
 - The speaker sees counts, never names.
-- The transcript is deleted when the talk ends. Only the recap and each person's notes remain.
+- The transcript is deleted when the talk ends; only the recap and notes remain.
 - Questions pass a word filter and an AI check before anyone sees them.
 
 ## How it's built
@@ -66,12 +81,12 @@ flowchart LR
   TG["Telegram bot"] <--> DO
 ```
 
-- **Server** (`apps/server`): Cloudflare Workers, free plan. One Durable Object per talk holds every connection, transcribes the speaker's audio, and links each tap to the sentence spoken just before it.
-- **Glasses app** (`apps/glasses`): TypeScript and the Even Hub SDK, running in the Even Realities app.
+- **Server** (`apps/server`): Cloudflare Workers, one Durable Object per talk. It transcribes the speaker and links each tap to the sentence just said.
+- **Glasses** (`apps/glasses`): TypeScript and the Even Hub SDK.
 - **Mini App** (`apps/miniapp`): TypeScript, no framework, served by the same Worker.
-- **AI** (OpenAI): short topic names, polls from speech, the question filter, Catch me up, the recap.
+- **AI** (OpenAI): live transcription, topics, polls, moderation, Catch me up and the recap.
 
-Tested with 79 unit tests and a 47-check end-to-end test in which every role (the speaker in Telegram, the glasses, the voice, the audience) is a script.
+Tested with 80 unit tests and a 47-check end-to-end run in which the speaker, the glasses, the voice and the audience are all scripts.
 
 ## Run it
 
@@ -79,34 +94,28 @@ You need Node.js 20+, a Telegram bot token and an OpenAI API key ([how to get th
 
 ```bash
 npm install
-cp apps/server/.dev.vars.example apps/server/.dev.vars   # add your keys here
-npm run dev      # server :8787, glasses app :5173, Mini App :5174
-npm run sim      # in a second terminal: the Even Hub simulator
+cp apps/server/.dev.vars.example apps/server/.dev.vars   # add your keys
+npm run dev    # server :8787 · glasses app :5173 · Mini App :5174
+npm run sim    # in a second terminal: the Even Hub simulator
 ```
 
-Open <http://localhost:5174> to join as an attendee. In the simulator, click the lens to start the talk and speak into your laptop microphone.
+Join at <http://localhost:5174>, click the lens in the simulator to start, and talk into your laptop microphone.
 
-Deploy to Cloudflare (free plan):
+**Deploy** to Cloudflare (free plan):
 
 ```bash
 npm run deploy:dev && npm run secrets:dev
 npm run telegram:dev -- https://attune-dev.<account>.workers.dev
 ```
 
-**On G2:** install `attune.ehpk` from the [latest release](https://github.com/harrietPark/Attune/releases), open Attune, and send the 6-digit code on the lens to the bot. To build it yourself: `VITE_SERVER_URL=https://attune-dev.<account>.workers.dev npm run pack -w @attune/glasses`.
+**On G2:** install `attune.ehpk` from [Releases](https://github.com/harrietPark/Attune/releases), open Attune, and send the 6-digit code on the lens to the bot.
 
-Pairing, testing without people, and recording the demo: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Building the `.ehpk`, pairing, and testing without an audience: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## API feature requests
+---
 
-1. **Even Hub SDK:** keep the mic and lens updates running while the phone is locked or the Even app is in the background. A talk lasts up to an hour.
-2. **Even Hub SDK:** a signed user identity a server can verify, so apps don't need their own pairing codes.
-3. **Even Hub SDK:** timestamps on microphone audio, to line up taps with speech exactly.
-4. **Even Hub simulator:** storage calls that answer like on the device, and a way to feed it test audio.
-5. **Telegram Mini Apps:** a light notification to people who have the Mini App open or minimized, without a bot message.
+Built by [Seonjeong Park](https://github.com/harrietPark). Nothing in this repository existed before 23 November 2026; it uses open-source libraries and the Even Hub SDK, CLI and simulator.
 
-Details: [docs/SUBMISSION.md](docs/SUBMISSION.md#feature-requests).
-
-## Built at Heads Up
-
-All code was written during the hackathon (Nov 23–29, 2026); nothing existed before. It uses open-source libraries and the Even Hub SDK, CLI and simulator.
+<p align="center">
+  <strong>Good communication isn't just about speaking. It's about understanding each other.</strong>
+</p>

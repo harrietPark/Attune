@@ -35,10 +35,18 @@ describe('understanding engine', () => {
     expect(m.focusId).toBe('n1')
   })
 
+  it('links at once when the tap comes just after the last caption', () => {
+    const e = new UnderstandingEngine()
+    e.addSentence(S(0, 0, 4800), 0)
+    const m = e.mark('a', 6500, 1000)! // 1.7 s after the sentence ended: it is about n0 whatever comes next
+    expect(m.spanId).not.toBeNull()
+    expect(m.focusId).toBe('n0')
+  })
+
   it('links with what is there after the wait', () => {
     const e = new UnderstandingEngine()
     e.addSentence(S(0, 0, 4800), 0)
-    const m = e.mark('a', 7000, 1000)!
+    const m = e.mark('a', 7400, 1000)!
     expect(e.tick(1000 + DEFAULT_CONFIG.linkWaitMs - 1)).toBe(false)
     expect(e.tick(1000 + DEFAULT_CONFIG.linkWaitMs)).toBe(true)
     expect(m.focusId).toBe('n0')
