@@ -293,7 +293,7 @@ export class TalkRoom extends DurableObject<Env> {
       case 'poll_start': {
         const p = this.polls.start(msg.id, now)
         if (!p) return this.broadcast({ type: 'error', message: 'That poll suggestion is gone' }, 'speaker')
-        this.log(`[poll] started: ${p.question} (${p.options.join(' / ')})`)
+        this.log(`[poll] started with ${p.options.length} options`)
         await this.pollsChanged()
         return
       }
@@ -311,7 +311,7 @@ export class TalkRoom extends DurableObject<Env> {
         const p = this.polls.close(now)
         if (!p) return
         const st = this.polls.state()!
-        this.log(`[poll] closed: ${st.options.map((o, i) => `${o} ${st.votes[i]}`).join(', ')} (${st.total} votes)`)
+        this.log(`[poll] closed with ${st.total} votes`)
         this.broadcast({ type: 'poll_live', poll: st, listening: false }, 'speaker')
         await this.pollsChanged(false)
         return
@@ -328,7 +328,7 @@ export class TalkRoom extends DurableObject<Env> {
         this.engineDirty = true
         const ask = this.askClarity(check.spanId, check.id)
         this.sendToAttendees(ask, (key) => check.asked.includes(key))
-        this.log(`[check] asked ${check.asked.length} about "${this.engine.topicOf(check.spanId)}"`)
+        this.log(`[check] asked ${check.asked.length} about ${check.spanId}`)
         this.pushCheck()
         this.pushTray(true)
         await this.scheduleTick()
@@ -601,7 +601,7 @@ export class TalkRoom extends DurableObject<Env> {
         if (guess?.kind !== 'poll') return
         const sug = this.polls.suggest(guess.question, guess.options, Date.now())
         if (!sug) return
-        this.log(`[poll] heard: ${sug.question} (${sug.options.join(' / ')})`)
+        this.log(`[poll] suggested with ${sug.options.length} options`)
         await this.savePolls()
         this.pushTray(true) // a suggestion is the speaker's own words: no need to batch it
         this.pushPollLive()
@@ -649,7 +649,7 @@ export class TalkRoom extends DurableObject<Env> {
     for (const spanId of fresh) {
       this.engineDirty = true
       const span = this.engine.span(spanId)
-      this.log(`[signal] ${spanId}: ${this.engine.markersOf(spanId).length} people at "${this.engine.quoteOf(spanId)?.text ?? ''}"`)
+      this.log(`[signal] ${spanId}: ${this.engine.markersOf(spanId).length} people`)
       const quote = this.engine.quoteOf(spanId)
       const before = (span?.sentenceIds ?? []).map((id) => this.engine.sentence(id)).filter((sn) => sn && quote && sn.t0 < quote.t0).map((sn) => sn!.text)
       if (!this.env.OPENAI_API_KEY) continue
@@ -658,7 +658,7 @@ export class TalkRoom extends DurableObject<Env> {
           if (!topic) return
           this.engine.setTopic(spanId, topic)
           this.engineDirty = true
-          this.log(`[signal] ${spanId} topic: ${topic}`)
+          this.log(`[signal] ${spanId} topic ready`)
           this.pushTray()
         }),
       )
@@ -774,7 +774,7 @@ export class TalkRoom extends DurableObject<Env> {
   private onSentence(s: Sentence): void {
     if (this.wrapped) return // a late sentence after the recap: the transcript is already gone
     const now = Date.now()
-    this.log(`[caption ${formatClock(s.t0)}–${formatClock(s.t1)}] ${s.text}`)
+    this.log(`[caption] finalized at ${formatClock(s.t0)}–${formatClock(s.t1)}`)
     this.sendToAttendees({ type: 'caption', sentence: s })
     if (this.engine.addSentence(s, now)) this.evaluate(now)
     this.detectPoll(s, now)
@@ -865,6 +865,7 @@ export class TalkRoom extends DurableObject<Env> {
     await this.ctx.storage.put('talk', this.talk)
   }
 
+  /** Diagnostics may be retained by Workers Logs, so keep talk content out of them. */
   private log(msg: string): void {
     console.log(`[talk ${this.talk?.id || '?'}] ${msg}`)
   }

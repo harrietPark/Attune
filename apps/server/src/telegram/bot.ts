@@ -30,8 +30,8 @@ async function call(env: Env, method: string, body: object): Promise<unknown> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  const json = (await res.json().catch(() => null)) as { ok?: boolean; description?: string; result?: unknown } | null
-  if (!json?.ok) console.log(`[bot] ${method} failed: ${json?.description ?? res.status}`)
+  const json = (await res.json().catch(() => null)) as { ok?: boolean; error_code?: number; result?: unknown } | null
+  if (!json?.ok) console.log(`[bot] ${method} failed: HTTP ${json?.error_code ?? res.status}`)
   return json?.result
 }
 

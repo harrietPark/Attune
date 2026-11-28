@@ -65,7 +65,8 @@ The middle of the lens stays empty until the speaker taps; everything waits at t
 
 - Nothing is transcribed until the speaker taps *Start*. Audio is never stored.
 - The speaker sees counts, never names.
-- The transcript is deleted when the talk ends; only the recap and notes remain.
+- Attune clears the full transcript from the talk's storage when the talk ends. The recap and personal notes can contain selected excerpts.
+- Diagnostic logs omit captions, quotes, and other talk text.
 - Questions pass a word filter and an AI check before anyone sees them.
 
 ## How it's built
@@ -98,6 +99,8 @@ cp apps/server/.dev.vars.example apps/server/.dev.vars   # add your keys
 npm run dev    # server :8787 · glasses app :5173 · Mini App :5174
 npm run sim    # in a second terminal: the Even Hub simulator
 ```
+
+`npm run sim` uses the simulator installed by `npm install`.
 
 Join at <http://localhost:5174>, click the lens in the simulator to start, and talk into your laptop microphone.
 

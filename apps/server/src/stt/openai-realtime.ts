@@ -64,19 +64,16 @@ export class OpenAIRealtimeStt {
       res = await fetch(OPENAI_REALTIME_URL, {
         headers: { Upgrade: 'websocket', Authorization: `Bearer ${this.opts.apiKey}` },
       })
-    } catch (err) {
-      return this.fail(`Could not reach OpenAI: ${String(err)}`)
+    } catch {
+      return this.fail('Could not reach OpenAI')
     }
     const ws = res.webSocket
-    if (!ws) {
-      const body = await res.text().catch(() => '')
-      return this.fail(`OpenAI refused the connection (HTTP ${res.status}). ${body.slice(0, 300)}`)
-    }
+    if (!ws) return this.fail(`OpenAI refused the connection (HTTP ${res.status})`)
     ws.accept()
     ws.addEventListener('message', (e) => this.onEvent(typeof e.data === 'string' ? e.data : ''))
     ws.addEventListener('close', (e) => {
       this.ws = null
-      if (!this.closing) this.cb.onStatus('error', `OpenAI closed the connection (${e.code} ${e.reason})`)
+      if (!this.closing) this.cb.onStatus('error', `OpenAI closed the connection (${e.code})`)
       else this.cb.onStatus('off')
     })
     ws.addEventListener('error', () => this.cb.onStatus('error', 'OpenAI WebSocket error'))
@@ -144,7 +141,7 @@ export class OpenAIRealtimeStt {
   }
 
   private onEvent(raw: string): void {
-    let ev: { type?: string; item_id?: string; delta?: string; transcript?: string; error?: { message?: string } }
+    let ev: { type?: string; item_id?: string; delta?: string; transcript?: string }
     try { ev = JSON.parse(raw) } catch { return }
     switch (ev.type) {
       case 'input_audio_buffer.committed': {
@@ -173,11 +170,10 @@ export class OpenAIRealtimeStt {
         break
       }
       case 'conversation.item.input_audio_transcription.failed':
-        this.opts.log(`[stt] transcription failed for ${ev.item_id}: ${raw.slice(0, 300)}`)
+        this.opts.log('[stt] transcription failed for an audio turn')
         break
       case 'error':
-        this.opts.log(`[stt] OpenAI error: ${ev.error?.message ?? raw.slice(0, 300)}`)
-        this.cb.onStatus('error', ev.error?.message)
+        this.fail('OpenAI returned a transcription error')
         break
       case 'session.created':
       case 'session.updated':

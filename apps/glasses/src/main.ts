@@ -312,7 +312,7 @@ function onServer(m: ServerMessage): void {
       break
     case 'stt':
       stt = m.state
-      log(`transcription: ${m.state}${m.detail ? ` (${m.detail})` : ''}`)
+      log(`transcription: ${m.state}`)
       break
     case 'tray': {
       // Said it again: the new suggestion replaces the "say it again" card.
@@ -324,7 +324,7 @@ function onServer(m: ServerMessage): void {
       const known = new Set(tray.map((t) => t.id))
       const newPoll = m.items.find((t) => t.kind === 'poll' && !known.has(t.id))
       const selectedId = newPoll && Date.now() - lastSwipeAt > 5000 ? newPoll.id : tray[sel]?.id
-      if (m.items.length > tray.length) log(`tray: ${m.items.map((t) => (t.kind === 'lost' ? `${t.topic} ${t.count}` : t.kind === 'poll' ? `poll "${t.question}"` : `questions ${t.count}`)).join(' · ')}`)
+      if (m.items.length > tray.length) log(`tray: ${m.items.length} items (${m.items.map((t) => t.kind).join(', ')})`)
       tray = m.items
       const i = tray.findIndex((t) => t.id === selectedId)
       sel = i >= 0 ? i : 0
@@ -362,7 +362,6 @@ function onServer(m: ServerMessage): void {
 }
 
 function showResult(text: string): void {
-  log(`check done: ${text}`)
   result = text
   clearTimeout(resultTimer)
   resultTimer = setTimeout(() => { result = null; void render() }, RESULT_MS)

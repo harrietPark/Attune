@@ -24,15 +24,15 @@ async function json<T>(cfg: AiConfig, name: string, system: string, user: string
       signal: AbortSignal.timeout(6000),
     })
     if (!res.ok) {
-      cfg.log(`[ai] ${name} failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
+      cfg.log(`[ai] ${name} failed: HTTP ${res.status}`)
       return null
     }
     const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
     const out = JSON.parse(body.choices?.[0]?.message?.content ?? 'null') as T | null
     cfg.log(`[ai] ${name} in ${Date.now() - t0} ms`)
     return out
-  } catch (e) {
-    cfg.log(`[ai] ${name} failed: ${String(e)}`)
+  } catch (error) {
+    cfg.log(`[ai] ${name} failed${error instanceof Error ? ` (${error.name})` : ''}`)
     return null
   }
 }
